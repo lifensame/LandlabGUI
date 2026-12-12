@@ -32,7 +32,17 @@ class Workspace:
     def has_grid(self) -> bool:
         return self.grid is not None
 
+    def reset_run_state(self):
+        """新网格或新任务不能沿用之前的运行状态和组件实例。"""
+        self.components = {}
+        self.history.clear()
+        self.steps_done = 0
+        self.interrupted = False
+        self.completed_name = None
+        self.dt = 1.0
+
     def set_grid(self, grid, info: dict):
+        self.reset_run_state()
         self.grid = grid
         self.grid_info = info
         self.log(tr("网格已建立: {0} {1}").format(info.get("type"), info.get("params", {})))
@@ -95,9 +105,9 @@ class Workspace:
                                          ((yy - ny * 0.5) / (ny * 0.15)) ** 2)).reshape(-1)
         if slope > 0:
             # 坐标倾斜：出水口一侧地势最低（对任意网格类型通用）
-            y, x = g.y_of_node, g.x_of_node
-            tilt = {"S": y - y.min(), "N": y.max() - y,
-                    "E": x - x.min(), "W": x.max() - x}.get(slope_dir, y - y.min())
+            coord = g.x_of_node if slope_dir in ("E", "W") else g.y_of_node
+            # 东/北侧坐标最大，指定该侧为出水口时应取最低高程。
+            tilt = coord.max() - coord if slope_dir in ("E", "N") else coord - coord.min()
             z = z + slope * tilt
         self.at_node["topographic__elevation"] = z
         self.log(tr("初始地形: {0}, 幅度={1}, 坡度={2} 方向={3}").format(mode, amplitude, slope, slope_dir))

@@ -35,8 +35,11 @@ def make_values(lo: float, hi: float, n: int, log_scale: bool = False) -> list:
     return list(np.linspace(lo, hi, n))
 
 
-def _run_single_sim(val, base_wf: dict, step_id: str, param_name: str, plugins: dict) -> dict:
+def _run_single_sim(val, base_wf: dict, step_id: str, param_name: str, plugins: dict,
+                    stop=None) -> dict | None:
     """执行单个参数值的独立模拟并提取统计指标。"""
+    if stop is not None and stop():
+        return None
     wf = copy.deepcopy(base_wf)
     wf.pop("outputs", None)            # 扫描过程不落盘导出
     wf["name"] = f"扫描[{param_name}={val:.4g}]"
@@ -49,22 +52,24 @@ def _run_single_sim(val, base_wf: dict, step_id: str, param_name: str, plugins: 
 
     ws = Workspace()
     ws.log_fn = lambda *_: None        # 静默
-    eng = Engine(ws, plugins, log=lambda *_: None)
+    eng = Engine(ws, plugins, log=lambda *_: None, stop_flag=stop)
     eng.run(wf)
+    if ws.interrupted:
+        return None  # 只比较完整实验，不能把截断的结果当作某个参数的终值。
 
     z = np.asarray(ws.at_node["topographic__elevation"], dtype=float)
     if not np.isfinite(z).all():
         raise ValueError("高程场出现 NaN/Inf（参数组合不稳定）")
     from .plots import slope_area_binned
     shape = getattr(ws.grid, "shape", None)
-    if shape and len(shape) == 2:
+    if shape and len(shape) == 2 and shape[0] * shape[1] == z.size:
         step = max(1, int(np.ceil(max(shape) / 120)))
         z2d = z.reshape(shape)[::step, ::step]
     else:
         z2d = z[: 120 * 120].reshape(120, -1) if z.size >= 14400 else \
             z.reshape(1, -1)
     return {
-        "value": float(val),
+        "value": float(typed_val),
         "mean": float(np.nanmean(z)),
         "max": float(np.nanmax(z)),
         "min": float(np.nanmin(z)),
@@ -86,62 +91,62 @@ def run_sweep(base_wf: dict, step_id: str, param_name: str, values: list,
     workers: 并发工作线程数（默认 1 为顺序执行；>1 时多任务并行）。
     stop: callable() -> bool，返回 True 时中断扫描（已完成的结果照常返回）。
     """
-    import logging
-    logging.disable(logging.WARNING)
-    try:
-        find_numeric_param(base_wf, step_id, param_name)
-        if not base_wf.get("grid"):
-            raise ValueError("参数扫描要求工作流包含网格配置（载入预设后即可扫描）；"
-                             "当前工作流沿用交互网格，无法复现建网格")
-        results = []
-        total = len(values)
+    from concurrent.futures import ThreadPoolExecutor, as_completed
 
-        if workers > 1 and total > 1:
-            from concurrent.futures import ThreadPoolExecutor, as_completed
-            log(tr("启动并行参数扫描: {0} 组, workers={1} ...").format(total, workers))
-            completed = 0
-            with ThreadPoolExecutor(max_workers=min(workers, total)) as executor:
-                future_to_val = {
-                    executor.submit(_run_single_sim, val, base_wf, step_id, param_name, plugins): val
-                    for val in values
-                }
-                for fut in as_completed(future_to_val):
-                    if stop is not None and stop():
-                        log(tr("用户请求中断，停止派发后续扫描任务"))
-                        executor.shutdown(wait=False, cancel_futures=True)
-                        break
-                    val = future_to_val[fut]
-                    completed += 1
-                    if progress:
-                        progress(completed, total)
-                    try:
-                        res = fut.result()
-                        results.append(res)
-                        log(tr("✓ 完成 {0}/{1}: {2} = {3}").format(
-                            completed, total, param_name, f"{val:.4g}"))
-                    except Exception as e:
-                        log(tr("扫描 {0} = {1} 失败，已跳过: {2}").format(
-                            param_name, f"{val:.4g}", f"{type(e).__name__}: {e}"))
-            results.sort(key=lambda item: item["value"])
+    # 不改全局 logging 级别：扫描不应吞掉其他线程的日志。
+    find_numeric_param(base_wf, step_id, param_name)
+    if not base_wf.get("grid") or not base_wf.get("grid_rebuild", True):
+        raise ValueError(tr("参数扫描要求工作流包含网格配置（载入预设后即可扫描）；"
+                            "当前工作流沿用交互网格，无法复现建网格"))
+    total = len(values)
+    results = {}
+    completed = 0
+
+    def cancelled():
+        return stop is not None and stop()
+
+    def collect(index, run):
+        nonlocal completed
+        try:
+            result = run()
+        except Exception as e:
+            log(tr("扫描 {0} = {1} 失败，已跳过: {2}").format(
+                param_name, f"{values[index]:.4g}", f"{type(e).__name__}: {e}"))
         else:
-            for i, val in enumerate(values):
-                if progress:
-                    progress(i, total)
-                if stop is not None and stop():
-                    log(tr("扫描在第 {0}/{1} 组前被取消").format(i + 1, total))
-                    break
-                log(tr("--- 扫描 {0}/{1}: {2} = {3} ---").format(i + 1, total, param_name, f"{val:.4g}"))
-                try:
-                    res = _run_single_sim(val, base_wf, step_id, param_name, plugins)
-                    results.append(res)
-                except Exception as e:
-                    log(tr("扫描 {0} = {1} 失败，已跳过: {2}").format(
-                        param_name, f"{val:.4g}", f"{type(e).__name__}: {e}"))
-
+            if result is None:
+                return
+            results[index] = result
+            log(tr("✓ 完成 {0}/{1}: {2} = {3}").format(
+                completed + 1, total, param_name, f"{result['value']:.4g}"))
+        completed += 1
         if progress:
-            progress(total, total)
-        log(tr("扫描完成: {0} 共 {1} 组 (有效 {2} 组)").format(param_name, total, len(results)))
-        return results
-    finally:
-        logging.disable(logging.NOTSET)
+            progress(completed, total)
 
+    def simulate(i):
+        return _run_single_sim(values[i], base_wf, step_id, param_name, plugins, stop)
+
+    if progress:
+        progress(0, total)
+    if workers > 1 and total > 1:
+        log(tr("启动并行参数扫描: {0} 组, workers={1} ...").format(total, workers))
+        with ThreadPoolExecutor(max_workers=min(workers, total)) as executor:
+            futures = {}
+            for i in range(total):
+                if cancelled():
+                    break
+                futures[executor.submit(simulate, i)] = i
+            # 正在计算的组会在本步结束时响应停止。仍收集已完整跑完的组，
+            # 不因 as_completed 返回顺序而丢失或打乱结果。
+            for future in as_completed(futures):
+                collect(futures[future], future.result)
+    else:
+        for i in range(total):
+            if cancelled():
+                break
+            collect(i, lambda: simulate(i))
+
+    if completed < total:
+        log(tr("扫描已中断，保留 {0} 组结果").format(len(results)))
+    else:
+        log(tr("扫描完成: {0} 共 {1} 组 (有效 {2} 组)").format(param_name, total, len(results)))
+    return [results[i] for i in sorted(results)]

@@ -126,10 +126,9 @@ class SweepDialog(QDialog):
             return
         sid = self.step_combo.currentData()
         wf = self.wfp.to_workflow(tr("参数扫描"))
-        if not wf.get("grid"):
+        if not wf.get("grid") or not wf.get("grid_rebuild", True):
             QMessageBox.warning(self, tr("无法扫描"),
-                                tr("当前工作流没有网格配置（沿用交互网格）。\n"
-                                   "请先载入任意预设，再打开参数扫描。"))
+                                tr("参数扫描需要重建网格。请载入预设或勾选运行时重建网格。"))
             return
         self.sweep_config = {"wf": wf, "step_id": sid, "param_name": pname,
                              "values": values,

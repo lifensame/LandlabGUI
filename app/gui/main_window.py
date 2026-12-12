@@ -461,6 +461,12 @@ class MainWindow(QMainWindow):
             for w in workers:
                 if w is not None:
                     w.wait(5000)
+        if any(w is not None and w.isRunning() for w in [scan, *workers]):
+            # 超时后不可销毁还在运行的 QThread，保留窗口供稍后重试。
+            self._closing = False
+            ev.ignore()
+            self.log(tr("后台任务尚未结束，请稍后再关闭窗口。"))
+            return
         self.settings.setValue("geometry", self.saveGeometry())
         self.settings.setValue("windowState", self.saveState())
         self.settings.setValue("winstate_ver", 4)
@@ -690,12 +696,14 @@ class MainWindow(QMainWindow):
     def _engine_snapshot(self):
         if self.worker and self.ws.has_grid and "topographic__elevation" in self.ws.at_node:
             z = np.array(self.ws.at_node["topographic__elevation"], copy=True)
-            self.worker.sig_snapshot.emit(z)
+            self.worker.sig_snapshot.emit(z, self.ws.steps_done)
 
     def stop_workflow(self):
-        if self.worker and self.worker.isRunning():
-            self.worker.stop()
-            self.log(tr("已请求停止，等待当前步完成..."))
+        for worker in (self.worker, self.sweep_worker):
+            if worker is not None and worker.isRunning():
+                worker.stop()
+                self.log(tr("已请求停止，等待当前步完成..."))
+                break
 
     def _set_running(self, running: bool):
         self.act_start.setEnabled(not running)
@@ -713,13 +721,13 @@ class MainWindow(QMainWindow):
         if i >= n:
             self._last_progress_pct = -1
 
-    def _on_snapshot(self, z):
+    def _on_snapshot(self, z, step=None):
         """主线程入口（worker 信号）。
 
         帧收集（回放/动画数据）每个快照都做——只是一次小数组复制，很便宜；
         画布绘制则合并到 ≥300ms 一次，防止高频重绘淹没界面。
         """
-        self._collect_frame(z)
+        self._collect_frame(z, step)
         self._pending_z = z
         if not self._refresh_timer.isActive():
             self._refresh_timer.start()
@@ -790,10 +798,12 @@ class MainWindow(QMainWindow):
             self.canvas.update_all(self.ws)
             if ok and "topographic__elevation" in self.ws.at_node:
                 z = np.array(self.ws.at_node["topographic__elevation"], copy=True)
-                self._collect_frame(z)
+                # 引擎已在结束步骤后发送终帧，历史快照不再重复写入动画。
                 wf = getattr(self, "_current_wf", {})
-                self.history_panel.add_snapshot(
-                    wf.get("name", "未命名"), z, self.ws.grid_info, wf, self.ws.history)
+                name = wf.get("name", "未命名")
+                if self.ws.interrupted:
+                    name = f"{name} · {tr('用户中断')} ({self.ws.steps_done})"
+                self.history_panel.add_snapshot(name, z, self.ws.grid_info, wf, self.ws.history)
         self.worker = None
         self._update_status_pills()
         panel = getattr(self, "lab_panel", None)
@@ -904,9 +914,8 @@ class MainWindow(QMainWindow):
         self.sweep_worker.sig_done.connect(self._on_sweep_done)
         self.sweep_worker.sig_result.connect(
             lambda res: self._open_sweep_result(res, cfg))
-        self.progress.setMaximum(0)          # 忙碌指示
-        self.progress.show()
-        self.status_label.setText(" " + tr(" 运行中... ").strip() + " ")
+        self.progress.setMaximum(len(cfg["values"]))
+        self._set_running(True)
         self.sweep_worker.start()
 
     def _on_sweep_progress(self, i, n):
@@ -914,9 +923,8 @@ class MainWindow(QMainWindow):
         self.progress.setValue(i)
 
     def _on_sweep_done(self, ok, msg):
-        self.progress.hide()
-        self.status_label.setText(" 就绪 ")
-        self.log((tr("扫描完成") + ": " + msg) if ok else (tr("扫描失败") + ": " + msg))
+        self._set_running(False)
+        self.log(msg if ok else tr("扫描失败") + ": " + msg)
 
     def _open_sweep_result(self, results, cfg):
         if not results:

@@ -304,7 +304,10 @@ class WorkflowPanel(QWidget):
 
     # ------------------------------------------------ 步骤管理
     def add_step(self, entry):
+        used = {step.get("id") for step in self.steps}
         self._seq += 1
+        while f"s{self._seq}" in used:
+            self._seq += 1
         when = "once_at_end" if entry.is_analysis else "every_step"
         step = {"id": f"s{self._seq}", "kind": entry.kind,
                 "component" if entry.kind == "component" else "plugin": entry.name,
@@ -410,11 +413,9 @@ class WorkflowPanel(QWidget):
         self.refresh_every.setValue(refresh)
         # 旧工作流（v2.1.0 之前没有 history_every）沿用原有推导规则，行为保持不变
         self.history_every.setValue(int(t.get("history_every", max(1, refresh // 2))))
-        self.steps = []
-        for s in wf.get("steps", []):
-            step = dict(s)
-            step.setdefault("id", f"s{len(self.steps) + 1}")
-            self.steps.append(step)
+        from ..core.engine import normalize_steps
+        self.steps = normalize_steps(wf.get("steps", []))
+        self._seq = 0
         self._refresh_list()
         if wf.get("grid"):
             self.set_grid_config(wf["grid"], wf.get("terrain"), wf.get("boundary"),

@@ -30,13 +30,36 @@
 
 from __future__ import annotations
 
+import inspect
 import os
 import traceback
+from functools import partial
 
 import numpy as np
 
 from .i18n import tr
-from .introspection import _json_safe
+
+
+_PHASES = ("once_at_start", "every_step", "once_at_end")
+
+
+def normalize_steps(steps: list) -> list[dict]:
+    """修复旧工作流缺失/重复的步骤 ID，保留其余显式 ID 和原始数据。"""
+    reserved = {s.get("id") for s in steps if s.get("id")}
+    used = set()
+    normalized = []
+    next_id = 1
+    for raw in steps:
+        step = dict(raw)
+        step.setdefault("kind", "component")
+        if not step.get("id") or step["id"] in used:
+            while f"s{next_id}" in reserved:
+                next_id += 1
+            step["id"] = f"s{next_id}"
+            next_id += 1
+        used.add(step["id"])
+        normalized.append(step)
+    return normalized
 
 
 def _grid_classes() -> dict:
@@ -76,6 +99,7 @@ class Engine:
         self._progress = progress or (lambda i, n: None)
         self._snapshot = snapshot or (lambda: None)
         self._stop = stop_flag or (lambda: False)
+        self._step_actions = {}
 
     # -------------------------------------------------- 工具
     def _stopped(self) -> bool:
@@ -89,85 +113,93 @@ class Engine:
     def run(self, wf: dict):
         log = self.log
         ws = self.ws
-        # 放在建网格之前：这次一旦开始，上一次的完成结果就不能再算数。
-        # 否则建网格失败时，课堂进度会把更早的另一次运行当成已经做完。
-        ws.completed_name = None
+        # 即使新任务在解析参数或建网格时失败，也不能沿用上次的完成状态。
+        ws.reset_run_state()
         log(tr("=== 开始运行工作流: {0} ===").format(wf.get("name", "未命名")))
+        time_cfg = wf.get("time", {})
+        dt = float(time_cfg.get("dt", 1.0))
+        n_steps = int(time_cfg.get("n_steps", 1))
+        if not np.isfinite(dt) or dt <= 0 or n_steps <= 0:
+            raise ValueError(tr("时间步长和步数必须是有限正数"))
+        refresh_every = max(1, int(time_cfg.get("refresh_every", 10)))
+        history_every = max(1, int(time_cfg.get("history_every", 5)))
+        phases = {key: [] for key in _PHASES}
+        for step in normalize_steps(wf.get("steps", [])):
+            when = step.get("when", "every_step")
+            if when not in phases or step["kind"] not in ("component", "plugin"):
+                raise ValueError(tr("步骤 {0} 的类型或执行时机无效").format(step["id"]))
+            phases[when].append(step)
+        start_steps, loop_steps, end_steps = (phases[key] for key in _PHASES)
 
-        # 1) 网格（grid_rebuild=False 表示沿用当前网格，仅在无网格时报错）
-        if wf.get("grid") and wf.get("grid_rebuild", True):
+        # 沿用网格时不重置当前地形（旧文件可能仍携带初始化参数）。
+        reuse = bool(wf.get("grid")) and not wf.get("grid_rebuild", True)
+        if wf.get("grid") and not reuse:
             self._build_grid(wf["grid"])
-        elif wf.get("grid") and not ws.has_grid:
+        elif reuse and not ws.has_grid:
             raise RuntimeError("工作流要求沿用当前网格，但当前没有任何网格")
         if not ws.has_grid:
             raise RuntimeError("尚无网格：请先新建网格或在工作流中包含 grid 配置")
         if wf.get("boundary"):
             self._apply_boundary(wf["boundary"])
-        if wf.get("terrain"):
+        if wf.get("terrain") and not reuse:
             ws.init_terrain(**wf["terrain"])
 
-        # 2) 解析步骤
-        steps = wf.get("steps", [])
-        time_cfg = wf.get("time", {})
-        dt = float(time_cfg.get("dt", 1.0))
-        n_steps = int(time_cfg.get("n_steps", 1))
-        refresh_every = max(1, int(time_cfg.get("refresh_every", 10)))
-        history_every = max(1, int(time_cfg.get("history_every", 5)))
-
-        start_steps = [s for s in steps if s.get("when") == "once_at_start"]
-        loop_steps = [s for s in steps if s.get("when", "every_step") == "every_step"]
-        end_steps = [s for s in steps if s.get("when") == "once_at_end"]
         log(tr("步骤: 启动前 {0} | 循环 {1} | 结束 {2} | dt={3} x {4} 步").format(
             len(start_steps), len(loop_steps), len(end_steps), dt, n_steps))
 
         comps = {}
+        last_snapshot = -1
+
+        def cancelled():
+            if not ws.interrupted and self._stopped():
+                ws.interrupted = True
+                log(tr("用户中断于第 {0}/{1} 步").format(ws.steps_done, n_steps))
+            return ws.interrupted
+
         try:
-            # 3) 注入时间步长（once_at_start 插件也要按 dt 施加通量）
             ws.dt = dt
-            # 运行状态属于"本次运行"：历史曲线与完成步数都不能跨多次运行叠加，
-            # 否则演化历史的时间轴会回跳、报告步数也会算错
-            ws.history.clear()
-            ws.steps_done = 0
-            ws.interrupted = False
-            ws.completed_name = None
-            # 4) 启动前一次性步骤
             for s in start_steps:
+                if cancelled():
+                    break
                 self._exec_step(s, comps, dt=dt)
 
-            # 5) 时间循环
             for i in range(n_steps):
-                if self._stopped():
-                    log(tr("用户中断于第 {0}/{1} 步").format(i + 1, n_steps))
-                    ws.interrupted = True
+                if cancelled():
                     break
+                # 保证每一整步内各组件都执行完，避免留下半个时间步的地形。
                 for s in loop_steps:
                     self._exec_step(s, comps, dt=dt)
                 ws.steps_done = i + 1
                 if (i + 1) % history_every == 0 or i == 0:
                     z = ws.at_node["topographic__elevation"]
                     ws.history.append((i + 1, float(np.nanmean(z)), float(np.nanmax(z))))
-                if (i + 1) % refresh_every == 0 or i == n_steps - 1:
+                # 最后一帧等结束步骤做完再取，不要重复发出相同帧。
+                if (i + 1) % refresh_every == 0 and i + 1 < n_steps:
                     self._snapshot()
+                    last_snapshot = i + 1
                 self._progress(i + 1, n_steps)
 
-            # 5) 结束分析步骤（同样传入 dt：结束时机上的求解类组件也要按 dt 推进）
+            # 结束步骤也可能修改地形；用户停止后不可再计算。
             for s in end_steps:
+                if cancelled():
+                    break
                 self._exec_step(s, comps, dt=dt)
 
-            if not self._stopped():
-                log(tr("=== 运行完成 ==="))
-                ws.completed_name = wf.get("name") or ""
             z = ws.at_node["topographic__elevation"]
             log(tr("最终地形: 平均 {0} m, 最大 {1} m").format(f"{np.nanmean(z):.1f}", f"{np.nanmax(z):.1f}"))
-            self._snapshot()
-
-            # 6) 导出（中断也导出：长任务被停止时更需要保留已达成的中间结果）
+            if last_snapshot != ws.steps_done:
+                self._snapshot()
+            # 中断仍可导出最后一个完整时间步；回调或导出失败不得标记成功。
             if wf.get("outputs", {}).get("dir"):
                 self._export(wf["outputs"])
+            if not ws.interrupted:
+                log(tr("=== 运行完成 ==="))
+                ws.completed_name = wf.get("name") or ""
         except Exception:
             log(tr("运行出错") + ":\n" + traceback.format_exc())
             raise
         finally:
+            self._step_actions.clear()
             ws.components = comps
 
     # -------------------------------------------------- 网格与边界
@@ -198,9 +230,19 @@ class Engine:
 
     def _load_dem(self, path: str):
         from landlab.io import esri_ascii
-        with open(path) as f:
+        nodata = -9999.0
+        with open(path, encoding="utf-8-sig") as f:
+            for _ in range(6):
+                parts = f.readline().split()
+                if len(parts) == 2 and parts[0].lower() == "nodata_value":
+                    nodata = float(parts[1])
+                    break
+            f.seek(0)
             grid = esri_ascii.load(f, at="node", name="topographic__elevation")
-        self.ws.set_grid(grid, {"type": "RasterModelGrid(来自DEM)", "params": {"dem": path}})
+        params = {"dem": path, "nodata_value": nodata, "shape": list(map(int, grid.shape)),
+                  "xy_spacing": float(grid.dx),
+                  "xy_of_lower_left": list(map(float, grid.xy_of_lower_left))}
+        self.ws.set_grid(grid, {"type": "RasterModelGrid(来自DEM)", "params": params})
         self.log(tr("DEM 已导入: {0} ({1} 节点)").format(path, grid.number_of_nodes))
 
     def _apply_boundary(self, mode: str):
@@ -228,6 +270,10 @@ class Engine:
     def _run_component(self, step: dict, comps: dict, dt: float = None):
         name = step["component"]
         sid = step.get("id", name)
+        # 每个步骤在一次运行中只检测一次接口；新任务换网格时不复用绑定方法。
+        if sid in self._step_actions:
+            self._step_actions[sid]()
+            return
         params = step.get("params", {}) or {}
         cls = getattr(_landlab_components(), name, None)
         if cls is None:
@@ -248,28 +294,31 @@ class Engine:
         style = step.get("step_style") or self._detect_style(cls)
         comp = comps[sid]
         if style == "analysis":
-            self._run_analysis(comp, name)
-            return
-        method = getattr(comp, style, None)
-        if method is None:
-            raise RuntimeError(f"组件 {name} 缺少步进方法 {style}")
-        # 有的组件 run_one_step() 不接收 dt（如 PriorityFloodFlowRouter），按签名分派；
-        # dt=None（once_at_start/end 的求解类组件）时不强传，避免 None 进入数值计算
-        import inspect as _inspect
-        try:
-            sig = _inspect.signature(method)
-            accepts_dt = ("dt" in sig.parameters or
-                          any(p.kind == p.VAR_POSITIONAL for p in sig.parameters.values()))
-        except (TypeError, ValueError):
-            accepts_dt = True
-        if not accepts_dt or dt is None:
-            method()
+            action = partial(self._run_analysis, comp, name)
         else:
-            method(dt)
+            method = getattr(comp, style, None)
+            if method is None:
+                raise RuntimeError(f"组件 {name} 缺少步进方法 {style}")
+            action = self._bind_step(method, dt)
+        self._step_actions[sid] = action
+        action()
+
+    @staticmethod
+    def _bind_step(method, dt):
+        if dt is None:
+            return method
+        try:
+            params = inspect.signature(method).parameters
+        except (TypeError, ValueError):
+            return partial(method, dt)
+        if "dt" in params and params["dt"].kind == inspect.Parameter.KEYWORD_ONLY:
+            return partial(method, dt=dt)
+        if "dt" in params or any(p.kind == p.VAR_POSITIONAL for p in params.values()):
+            return partial(method, dt)
+        return method
 
     @staticmethod
     def _detect_style(cls) -> str:
-        import inspect
         if hasattr(cls, "run_one_step_basic"):
             return "run_one_step_basic"
         if hasattr(cls, "run_one_step"):
@@ -281,24 +330,29 @@ class Engine:
     def _run_analysis(self, comp, name: str):
         """分析类组件：依次尝试 calculate_* / calc_* 方法，再回退 run_one_step()。"""
         candidates = [m for m in dir(comp) if m.startswith(("calculate_", "calc_"))]
+        if hasattr(comp, "run_one_step"):
+            candidates.append("run_one_step")
         for m in candidates:
+            method = getattr(comp, m)
+            if not callable(method):
+                continue
             try:
-                getattr(comp, m)()
-                self.log(tr("分析完成: {0}.{1}()").format(name, m))
-                return
-            except TypeError:
-                continue          # 需要参数的方法跳过
+                signature = inspect.signature(method)
+            except (ValueError, TypeError):
+                signature = None  # 少量扩展方法不暴露签名，仍尝试执行。
+            if signature is not None:
+                try:
+                    signature.bind()
+                except TypeError:
+                    continue  # 仅跳过确实需要额外参数的辅助方法。
+            try:
+                method()
             except Exception as e:
+                # 真实计算失败（含方法内部的 TypeError）不能吞掉并标成成功。
                 self.log(tr("分析 {0}.{1}() 失败: {2}").format(name, m, e))
-                return
-        if hasattr(comp, "run_one_step"):        # 如 ChannelProfiler
-            try:
-                comp.run_one_step()
-                self.log(tr("分析完成: {0}.run_one_step()").format(name))
-                return
-            except Exception as e:
-                self.log(tr("分析 {0} 运行失败: {1}").format(name, e))
-                return
+                raise
+            self.log(tr("分析完成: {0}.{1}()").format(name, m))
+            return
         self.log(tr("分析组件 {0} 无可用计算方法，已实例化（输出字段可直接查看）").format(name))
 
     def _run_plugin(self, step: dict):
@@ -366,7 +420,11 @@ def validate_workflow_dependencies(wf: dict, schemas: dict = None) -> list[dict]
     available = {"topographic__elevation"}
     issues = []
 
-    for idx, step in enumerate(wf.get("steps", [])):
+    # 启动、循环、结束分阶段执行；提示仍对应用户看到的原始行号。
+    steps = list(enumerate(wf.get("steps", [])))
+    order = {phase: i for i, phase in enumerate(_PHASES)}
+    steps.sort(key=lambda row: order.get(row[1].get("when", "every_step"), 1))
+    for idx, step in steps:
         kind = step.get("kind", "component")
         if kind != "component":
             continue

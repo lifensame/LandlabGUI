@@ -12,6 +12,8 @@ import traceback
 import numpy as np
 from PySide6.QtCore import QThread, Signal
 
+from ..core.i18n import tr
+
 
 class StopFlag:
     """线程安全的停止标记（引擎每步检查一次）。"""
@@ -23,7 +25,7 @@ class StopFlag:
 class SimWorker(QThread):
     sig_log = Signal(str)
     sig_progress = Signal(int, int)
-    sig_snapshot = Signal(object)      # np.ndarray 高程副本
+    sig_snapshot = Signal(object, int)  # 高程副本和采集时的步号
     sig_done = Signal(bool, str)       # (是否成功, 消息)
 
     def __init__(self, engine, workflow, parent=None):
@@ -34,12 +36,18 @@ class SimWorker(QThread):
 
     def run(self):
         ok, msg = True, "完成"
+        old_log = self.engine.ws.log_fn
+        self.engine.ws.log_fn = self.sig_log.emit  # 插件与网格消息同样不能跨线程写 Qt。
         try:
             self.engine.run(self.workflow)
+            if self.engine.ws.interrupted:
+                msg = tr("用户中断")
         except Exception as e:
             ok = False
             msg = f"{type(e).__name__}: {e}"
             self.sig_log.emit("后台运行异常:\n" + traceback.format_exc())
+        finally:
+            self.engine.ws.log_fn = old_log
         self.sig_done.emit(ok, msg)
 
     def stop(self):
@@ -157,7 +165,13 @@ class SweepWorker(QThread):
                 stop=lambda: self.flag.stop,
                 workers=self.workers)
             self.sig_result.emit(results)
-            self.sig_done.emit(True, f"扫描完成，共 {len(results)} 组")
+            if self.flag.stop:
+                self.sig_done.emit(True, tr("扫描已中断，保留 {0} 组结果").format(len(results)))
+            elif not results:
+                self.sig_done.emit(False, tr("没有有效的扫描结果，请检查运行日志"))
+            else:
+                self.sig_done.emit(True, tr("扫描完成: {0} 共 {1} 组 (有效 {2} 组)").format(
+                    self.param_name, len(self.values), len(results)))
         except Exception as e:
             buf.write(traceback.format_exc())
             self.sig_done.emit(False, f"{type(e).__name__}: {e}")
