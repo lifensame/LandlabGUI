@@ -1,0 +1,123 @@
+name: Windows 3.0.0
+
+on:
+  push:
+    branches: [main, release/v3.0.0]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-3.0.0-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: windows-2025
+    timeout-minutes: 35
+    env:
+      QT_QPA_PLATFORM: offscreen
+      OMP_NUM_THREADS: "1"
+      OPENBLAS_NUM_THREADS: "1"
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12.10"
+          architecture: x64
+      - name: Prepare the exact Windows runtime
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          python packaging/build_windows_installer.py --wheels-only
+          python -m pip install --no-index --find-links packaging/wheels --require-hashes --no-deps -r packaging/windows-py312.lock
+          python -m pip install pynsist==2.8 pytest==9.2.0
+          python -m pip check
+          python -c "from app.core.introspection import scan_all_components; assert len(scan_all_components(force=True)) >= 80"
+      - name: Run offline regression suite
+        run: python -m pytest -q
+      - name: Build NSIS installer
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          choco install nsis --version=3.11.0 -y --no-progress
+          $env:Path += ";${env:ProgramFiles(x86)}\NSIS"
+          python packaging/build_windows_installer.py
+      - name: Install and open the bundled workbench
+        timeout-minutes: 10
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $file = Get-Item dist/LandlabGUI-3.0.0-win64-setup.exe
+          $sha = (Get-FileHash $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ((Get-Content dist/SHA256SUMS.txt) -cne "$sha  $($file.Name)") { throw "Digest mismatch" }
+          $target = Join-Path $env:RUNNER_TEMP "LandlabGUI-test"
+          $proc = Start-Process $file.FullName -ArgumentList "/S /CurrentUser /INSTDIR=$target" -Wait -PassThru
+          if ($proc.ExitCode -ne 0) { throw "Installer exit: $($proc.ExitCode)" }
+          & "$target\Python\python.exe" -I -B packaging/smoke_installed.py
+          Copy-Item docs/release-v3.0.0.md dist/release-notes.md
+          "Windows x64 SHA-256: $sha" >> $env:GITHUB_STEP_SUMMARY
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: LandlabGUI-win64-${{ github.sha }}
+          path: |
+            dist/LandlabGUI-3.0.0-win64-setup.exe
+            dist/SHA256SUMS.txt
+            dist/release-notes.md
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 14
+
+  # Branch/dispatch runs only verify. This single version requires an explicit
+  # publication commit on main after review; never replace a tag or release.
+  publish:
+    needs: build
+    if: >-
+      github.event_name == 'push' &&
+      github.repository == 'lifensame/LandlabGUI' &&
+      github.ref == 'refs/heads/main' &&
+      !github.event.forced &&
+      github.event.head_commit.message == 'release: publish LandlabGUI v3.0.0'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: LandlabGUI-win64-${{ github.sha }}
+          digest-mismatch: error
+      - name: Verify and publish the exact Windows build
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          jq -e '.head_commit.message == "release: publish LandlabGUI v3.0.0"' "$GITHUB_EVENT_PATH" >/dev/null
+          tag=v3.0.0
+          exe=LandlabGUI-3.0.0-win64-setup.exe
+          sha256sum "$exe" | cmp - SHA256SUMS.txt
+          test -s release-notes.md
+          api="repos/$GH_REPO"
+          head=$(gh api "$api/git/ref/heads/main" --jq '.object.sha')
+          test "$head" = "$GITHUB_SHA"
+          tags=$(gh api "$api/git/matching-refs/tags/$tag" --jq 'length')
+          test "$tags" = 0
+          existing=$(gh api --paginate "$api/releases?per_page=100" --jq '.[] | select(.tag_name == "v3.0.0") | .id')
+          test -z "$existing"
+          gh release create "$tag" "$exe" SHA256SUMS.txt --target "$GITHUB_SHA" \
+            --draft --title "LandlabGUI 3.0.0" --notes-file release-notes.md
+          # Verify the new, still private draft by ID and both uploaded digests.
+          draft=$(gh api "$api/releases?per_page=100" | jq -e --arg sha "$GITHUB_SHA" \
+            '[.[] | select(.draft and .tag_name == "v3.0.0" and .target_commitish == $sha)] | select(length == 1) | .[0].id')
+          gh api "$api/releases/$draft" | jq -e --arg exe "$exe" \
+            --arg binary "sha256:$(sha256sum "$exe" | cut -d' ' -f1)" \
+            --arg sums "sha256:$(sha256sum SHA256SUMS.txt | cut -d' ' -f1)" \
+            '.draft and (.assets | length == 2) and
+             any(.assets[]; .name == $exe and .state == "uploaded" and .digest == $binary) and
+             any(.assets[]; .name == "SHA256SUMS.txt" and .state == "uploaded" and .digest == $sums)' >/dev/null
+          head=$(gh api "$api/git/ref/heads/main" --jq '.object.sha')
+          test "$head" = "$GITHUB_SHA"
+          gh api --method PATCH "$api/releases/$draft" -F draft=false -f make_latest=true --jq '.html_url'
