@@ -9,19 +9,20 @@ import io
 import json
 import os
 import sys
+import time
+from contextlib import contextmanager
+from unittest.mock import patch
 
 sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 os.environ["QT_QPA_PLATFORM"] = "offscreen"
 
 from PySide6.QtWidgets import QApplication, QMessageBox  # noqa: E402
-from PySide6.QtCore import QSettings, QEventLoop, QTimer  # noqa: E402
+from PySide6.QtCore import QSettings  # noqa: E402
+from PySide6.QtTest import QTest  # noqa: E402
 
 app = QApplication.instance() or QApplication(sys.argv)
 msgs = []
-QMessageBox.critical = staticmethod(lambda *a, **k: (msgs.append(a), QMessageBox.StandardButton.Ok)[1])
-QMessageBox.warning = staticmethod(lambda *a, **k: (msgs.append(a), QMessageBox.StandardButton.Ok)[1])
-QSettings("LandlabGUI", "main").setValue("wizard_seen", True)
 
 from app.gui.style import apply  # noqa: E402
 apply(app)
@@ -58,80 +59,93 @@ def test_3_int_empty_skipped():
     assert f.values() == {"n": 7}
 
 
+def _wait_until(predicate, seconds=20):
+    deadline = time.monotonic() + seconds
+    while not predicate() and time.monotonic() < deadline:
+        QTest.qWait(20)
+    assert predicate(), "等待应用进入预期状态超时"
+
+
+@contextmanager
 def _fresh_window():
     from app.gui.main_window import MainWindow
-    return MainWindow()
+
+    def record(*args, **kwargs):
+        msgs.append(args)
+        return QMessageBox.StandardButton.Ok
+
+    # Scope stubs to the test: other Qt tests share the same process and class.
+    with patch.object(QMessageBox, "critical", staticmethod(record)), \
+         patch.object(QMessageBox, "warning", staticmethod(record)), \
+         patch.object(QMessageBox, "information", staticmethod(record)):
+        settings = QSettings("LandlabGUI", "main")
+        settings.setValue("wizard_seen", True)
+        settings.setValue("classroom_seen", True)
+        win = MainWindow()
+        try:
+            _wait_until(lambda: win.registry.components_ready)
+            yield win
+        finally:
+            win.close()
+            app.processEvents()
 
 
 def test_4_missing_component_blocked_before_grid():
-    global msgs
     msgs.clear()
-    win = _fresh_window()
-    win.preset_list.setCurrentRow(0)
-    win._load_preset(win.preset_list.item(0))
-    win.workflow_panel.steps.append({"id": "bad", "kind": "component",
-                                     "component": "DeletedComponent",
-                                     "params": {}, "when": "every_step"})
-    win.run_workflow()
-    assert win.worker is None and any("DeletedComponent" in str(a) for a in msgs)
-    win.close()
+    with _fresh_window() as win:
+        win.preset_list.setCurrentRow(0)
+        win._load_preset(win.preset_list.item(0))
+        win.workflow_panel.steps.append({"id": "bad", "kind": "component",
+                                         "component": "DeletedComponent",
+                                         "params": {}, "when": "every_step"})
+        win.run_workflow()
+        assert win.worker is None and any("DeletedComponent" in str(a) for a in msgs)
 
 
 def test_5_workflow_grid_config_roundtrip():
-    win = _fresh_window()
-    win.preset_list.setCurrentRow(0)
-    win._load_preset(win.preset_list.item(0))
-    win.workflow_panel.grid_cfg = {"type": "RasterModelGrid",
-                                   "params": {"shape": [20, 30], "xy_spacing": 100.0}}
-    win.workflow_panel.rebuild_check.setChecked(False)
-    wf = win.workflow_panel.to_workflow("rt")
-    assert wf.get("grid") and wf.get("grid_rebuild") is False
-    win.workflow_panel.load_workflow(json.loads(json.dumps(wf)))
-    assert win.workflow_panel.rebuild_check.isChecked() is False
+    with _fresh_window() as win:
+        win.preset_list.setCurrentRow(0)
+        win._load_preset(win.preset_list.item(0))
+        win.workflow_panel.grid_cfg = {"type": "RasterModelGrid",
+                                       "params": {"shape": [20, 30], "xy_spacing": 100.0}}
+        win.workflow_panel.rebuild_check.setChecked(False)
+        wf = win.workflow_panel.to_workflow("rt")
+        assert wf.get("grid") and wf.get("grid_rebuild") is False
+        win.workflow_panel.load_workflow(json.loads(json.dumps(wf)))
+        assert win.workflow_panel.rebuild_check.isChecked() is False
 
-    from app.core.engine import Engine
-    from app.core.plugin_loader import load_plugins
-    from app.core.workspace import Workspace
-    plugins = load_plugins(log=lambda s: None)
-    ws = Workspace()
-    ws.log_fn = lambda s: None
-    try:
+        from app.core.engine import Engine
+        from app.core.plugin_loader import load_plugins
+        from app.core.workspace import Workspace
+        plugins = load_plugins(log=lambda s: None)
+        ws = Workspace()
+        ws.log_fn = lambda s: None
+        try:
+            Engine(ws, plugins, log=lambda s: None, snapshot=lambda: None).run(
+                json.loads(json.dumps(wf)))
+            raise AssertionError("无网格时应报错")
+        except RuntimeError as e:
+            assert "沿用当前网格" in str(e)
+        Engine(ws, plugins, log=lambda s: None, snapshot=lambda: None)._build_grid(wf["grid"])
+        n0 = ws.grid.number_of_nodes
         Engine(ws, plugins, log=lambda s: None, snapshot=lambda: None).run(
             json.loads(json.dumps(wf)))
-        raise AssertionError("无网格时应报错")
-    except RuntimeError as e:
-        assert "沿用当前网格" in str(e)
-    Engine(ws, plugins, log=lambda s: None, snapshot=lambda: None)._build_grid(wf["grid"])
-    n0 = ws.grid.number_of_nodes
-    Engine(ws, plugins, log=lambda s: None, snapshot=lambda: None).run(
-        json.loads(json.dumps(wf)))
-    assert ws.grid.number_of_nodes == n0
-    win.close()
+        assert ws.grid.number_of_nodes == n0
 
 
 def test_6_click_run_end_to_end():
-    win = _fresh_window()
-    win.preset_list.setCurrentRow(0)
-    win._load_preset(win.preset_list.item(0))
-    win.workflow_panel.n_steps.setValue(20)
-    win.workflow_panel.refresh_every.setValue(5)
-    win.workflow_panel.do_export.setChecked(False)
-    win.workflow_panel.btn_run_big.click()
-    app.processEvents()
-    assert win.worker is not None, "点击运行后应创建 SimWorker"
-    worker = win.worker
-    loop = QEventLoop()
-    QTimer.singleShot(120000, loop.quit)
-    # 先连信号再判断是否需要等待：QThread.start() 是异步的，isRunning() 在点击后
-    # 可能仍为 False（实测多次出现），用它做断言会偶发失败；而若 worker 跑得比
-    # connect 还快，sig_done 已经发出，此时不该再死等 —— 完成时主窗口会把
-    # self.worker 置 None，据此区分两种情况。
-    worker.sig_done.connect(lambda ok, msg: loop.quit())
-    if win.worker is not None:
-        loop.exec()
-    app.processEvents()
-    assert len(win.history_panel.snapshots) == 1
-    win.close()
+    with _fresh_window() as win:
+        win.preset_list.setCurrentRow(0)
+        win._load_preset(win.preset_list.item(0))
+        win.workflow_panel.n_steps.setValue(20)
+        win.workflow_panel.refresh_every.setValue(5)
+        win.workflow_panel.do_export.setChecked(False)
+        win.workflow_panel.btn_run_big.click()
+        assert win.worker is not None, "点击运行后应创建 SimWorker"
+        # Wait for MainWindow's queued completion handler, not an independently
+        # connected signal which may already have fired in the worker thread.
+        _wait_until(lambda: win.worker is None, seconds=45)
+        assert len(win.history_panel.snapshots) == 1
 
 
 if __name__ == "__main__":
