@@ -18,6 +18,11 @@ def ffmpeg_available() -> bool:
     return shutil.which("ffmpeg") is not None
 
 
+def frame_limits(frames):
+    """One scale for playback and export, even if the first frame has little relief."""
+    return min(f[1] for f in frames), max(f[2] for f in frames)
+
+
 def write_animation(frames, path: str, fps: float = 10):
     """
     frames: [(z2d, vmin, vmax, title), ...]
@@ -30,6 +35,7 @@ def write_animation(frames, path: str, fps: float = 10):
     if ext == ".mp4" and not ffmpeg_available():
         raise RuntimeError("未找到 ffmpeg，无法导出 MP4；请改用 .gif")
 
+    vmin, vmax = frame_limits(frames)
     # 帧数过多时等间隔抽稀到 <=300 帧
     if len(frames) > 300:
         idx = np.linspace(0, len(frames) - 1, 300).astype(int)
@@ -38,7 +44,7 @@ def write_animation(frames, path: str, fps: float = 10):
     fig = Figure(figsize=(6.4, 5.2))
     FigureCanvasAgg(fig)
     ax = fig.add_subplot(111)
-    z0, vmin, vmax, title0 = frames[0]
+    z0, _, _, title0 = frames[0]
     im = ax.imshow(z0, origin="lower", cmap="terrain", vmin=vmin, vmax=vmax,
                    interpolation="nearest")
     ax.set_title(title0)

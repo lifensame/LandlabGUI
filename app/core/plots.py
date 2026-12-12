@@ -11,6 +11,41 @@ from .i18n import tr
 
 
 # ---------------------------------------------------------------- 字段渲染
+def raster_shape(grid):
+    """Only rectilinear rasters can be reshaped directly (some hex grids also have shape)."""
+    shape = getattr(grid, "shape", None)
+    if (shape is not None and len(shape) == 2 and hasattr(grid, "dx")
+            and grid.number_of_nodes == shape[0] * shape[1]):
+        return tuple(shape)
+    return None
+
+
+def image_extent(grid, shape):
+    """Map pixel *centres* to nodes, including translated and non-square cells."""
+    rows, cols = shape
+    if raster_shape(grid) is not None:
+        x0, y0 = getattr(grid, "xy_of_lower_left", (0.0, 0.0))
+        dx, dy = grid.dx, getattr(grid, "dy", grid.dx)
+    else:
+        # The irregular-grid preview is sampled on a regular mesh from min to max.
+        x, y = grid.x_of_node, grid.y_of_node
+        x0, y0 = np.min(x), np.min(y)
+        dx = np.ptp(x) / max(cols - 1, 1) or 1.0
+        dy = np.ptp(y) / max(rows - 1, 1) or 1.0
+    return (x0 - dx / 2, x0 + (cols - 0.5) * dx,
+            y0 - dy / 2, y0 + (rows - 0.5) * dy)
+
+
+def preview_nodes(grid, size=80):
+    """Indices for the same nearest-neighbour preview mesh on every snapshot."""
+    from scipy.spatial import cKDTree
+    x, y = grid.x_of_node, grid.y_of_node
+    xi = np.linspace(np.min(x), np.max(x), size)
+    yi = np.linspace(np.min(y), np.max(y), size)
+    targets = np.stack(np.meshgrid(xi, yi), axis=-1)
+    return cKDTree(np.column_stack((x, y))).query(targets)[1]
+
+
 def draw_field(ax, grid, values, cmap="terrain", colorbar_fig=None,
                vmin=None, vmax=None):
     """
@@ -26,12 +61,11 @@ def draw_field(ax, grid, values, cmap="terrain", colorbar_fig=None,
         return None
     vmin = float(np.nanmin(vals[finite])) if vmin is None else float(vmin)
     vmax = float(np.nanmax(vals[finite])) if vmax is None else float(vmax)
-    shape = getattr(grid, "shape", None)
+    shape = raster_shape(grid)
     m = None
-    if shape is not None and len(shape) == 2 and grid.number_of_nodes == shape[0] * shape[1]:
-        dx = grid.dx if hasattr(grid, "dx") else 1
+    if shape is not None:
         m = ax.imshow(vals.reshape(shape), origin="lower", cmap=cmap,
-                      vmin=vmin, vmax=vmax, extent=[0, shape[1] * dx, 0, shape[0] * dx],
+                      vmin=vmin, vmax=vmax, extent=image_extent(grid, shape),
                       interpolation="nearest")
     else:
         try:
@@ -43,13 +77,14 @@ def draw_field(ax, grid, values, cmap="terrain", colorbar_fig=None,
                     ha="center", va="center", color="gray")
             return None
     if colorbar_fig is not None and m is not None:
-        cbar = colorbar_fig.colorbar(m, ax=ax, shrink=0.8)
-        try:
-            cbar.ax.yaxis.set_tick_params(color="#8b949e", labelcolor="#8b949e")
-            cbar.outline.set_edgecolor("#2b303d")
-        except Exception:
-            pass
+        add_colorbar(colorbar_fig, ax, m)
     return m
+
+
+def add_colorbar(fig, ax, image):
+    cbar = fig.colorbar(image, ax=ax, shrink=0.8)
+    cbar.ax.yaxis.set_tick_params(color="#a6bec1", labelcolor="#a6bec1")
+    cbar.outline.set_edgecolor("#28444d")
 
 
 def draw_slope_area(ax, ws, color="#38bdf8"):
@@ -151,16 +186,16 @@ def sample_profile(grid, z, p0, p1, n=300):
     (x0, y0), (x1, y1) = p0, p1
     length = float(np.hypot(x1 - x0, y1 - y0))
     ts = np.linspace(0, 1, n)
-    dists, elevs = [], []
-    for t in ts:
-        x, y = x0 + t * (x1 - x0), y0 + t * (y1 - y0)
-        try:
-            node = grid.find_nearest_node((x, y))
-        except Exception:
-            node = int(np.argmin((grid.x_of_node - x) ** 2 + (grid.y_of_node - y) ** 2))
-        dists.append(t * length)
-        elevs.append(float(z[node]))
-    return np.array(dists), np.array(elevs)
+    xs = x0 + ts * (x1 - x0)
+    ys = y0 + ts * (y1 - y0)
+    if raster_shape(grid) is not None:
+        nodes = grid.find_nearest_node((xs, ys), mode="clip")
+    else:
+        # One spatial index/query instead of n full scans of all nodes.
+        from scipy.spatial import cKDTree
+        tree = cKDTree(np.column_stack((grid.x_of_node, grid.y_of_node)))
+        _, nodes = tree.query(np.column_stack((xs, ys)))
+    return ts * length, np.asarray(z)[nodes].astype(float, copy=False)
 
 
 def draw_history(ax, ws):
@@ -184,18 +219,18 @@ def draw_history(ax, ws):
 def draw_3d(ax, grid, z, downsample=180):
     """3D 地形曲面（规则网格降采样；非规则网格三角面）。"""
     z = np.asarray(z, dtype=float)
-    shape = getattr(grid, "shape", None)
-    if shape is not None and len(shape) == 2 and grid.number_of_nodes == shape[0] * shape[1]:
+    shape = raster_shape(grid)
+    if shape is not None:
         ny, nx = shape
         step = max(1, int(np.ceil(max(ny, nx) / downsample)))
         zz = z.reshape(shape)[::step, ::step]
-        dx = (grid.dx if hasattr(grid, "dx") else 1) * step
-        xs = np.arange(zz.shape[1]) * dx
-        ys = np.arange(zz.shape[0]) * dx
+        x0, y0 = getattr(grid, "xy_of_lower_left", (0.0, 0.0))
+        xs = x0 + np.arange(zz.shape[1]) * step * grid.dx
+        ys = y0 + np.arange(zz.shape[0]) * step * getattr(grid, "dy", grid.dx)
         X, Y = np.meshgrid(xs, ys)
         surf = ax.plot_surface(X, Y, zz, cmap="terrain", rstride=1, cstride=1,
                                linewidth=0, antialiased=True)
-        ax.set_box_aspect((1, ys.max() / max(xs.max(), 1), 0.35))
+        ax.set_box_aspect((1, max(np.ptp(ys), 1e-12) / max(np.ptp(xs), 1e-12), 0.35))
         ax.tick_params(colors="#8b949e")
         return surf
     try:

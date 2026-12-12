@@ -10,18 +10,19 @@ from __future__ import annotations
 import numpy as np
 
 import matplotlib
-matplotlib.use("QtAgg")
 from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg, NavigationToolbar2QT
 from matplotlib.figure import Figure
 
-from PySide6.QtCore import Qt, QTimer
+from PySide6.QtCore import Qt, QTimer, QSignalBlocker, Signal, QSize
 from PySide6.QtWidgets import (QComboBox, QHBoxLayout, QLabel, QPushButton,
-                               QSlider, QTabWidget, QVBoxLayout, QWidget)
+                               QSlider, QTabWidget, QVBoxLayout, QWidget, QSizePolicy)
 
 from ..core import plots
 from ..core.i18n import tr
 
-matplotlib.rcParams["font.sans-serif"] = ["Microsoft YaHei", "SimHei"]
+matplotlib.rcParams["font.sans-serif"] = [
+    "Microsoft YaHei", "SimHei", "Noto Sans CJK SC", "DejaVu Sans",
+]
 matplotlib.rcParams["axes.unicode_minus"] = False
 
 
@@ -33,25 +34,27 @@ class _PlotTab(QWidget):
         lay = QVBoxLayout(self)
         lay.setContentsMargins(4, 4, 4, 4)
         lay.setSpacing(4)
-        self.fig = Figure(figsize=(5, 4), facecolor="#1a1d24")
+        self.fig = Figure(figsize=(5, 4), facecolor="#12252b")
         self.canvas = FigureCanvasQTAgg(self.fig)
-        self.canvas.setStyleSheet("background: #1a1d24;")
+        self.canvas.setStyleSheet("background: #12252b;")
         self.title, self.xlabel, self.ylabel = title, xlabel, ylabel
         self.ax = self.fig.add_subplot(111)
-        self.ax.set_facecolor("#15181e")
-        self.ax.tick_params(colors="#8b949e")
+        self.ax.set_facecolor("#0d1d23")
+        self.ax.tick_params(colors="#a6bec1")
         for spine in self.ax.spines.values():
-            spine.set_color("#2b303d")
-        self.ax.set_title(title, color="#e6edf3", pad=8, fontdict={"fontweight": 600})
-        self.ax.set_xlabel(xlabel, color="#8b949e")
-        self.ax.set_ylabel(ylabel, color="#8b949e")
+            spine.set_color("#28444d")
+        self.ax.set_title(title, color="#ecf7f4", pad=8, fontdict={"fontweight": 700})
+        self.ax.set_xlabel(xlabel, color="#a6bec1")
+        self.ax.set_ylabel(ylabel, color="#a6bec1")
         lay.addWidget(self.canvas, stretch=1)
         self.toolbar = NavigationToolbar2QT(self.canvas, self) if toolbar else None
         if self.toolbar is not None:
+            self.toolbar.setIconSize(QSize(18, 18))
             self.toolbar.setStyleSheet("""
                 QToolBar {
-                    background: #1a1d24;
-                    border: 1px solid #2b303d;
+                    color: #ecf7f4;
+                    background: #12252b;
+                    border: 1px solid #28444d;
                     border-radius: 6px;
                     padding: 2px 6px;
                     spacing: 4px;
@@ -63,7 +66,7 @@ class _PlotTab(QWidget):
                     padding: 3px 6px;
                 }
                 QToolButton:hover {
-                    background: #282d38;
+                    background: #28444d;
                 }
             """)
             tb = QHBoxLayout()
@@ -78,41 +81,43 @@ class _PlotTab(QWidget):
         不受重建影响）。
         """
         self.fig.clf()
-        self.fig.set_facecolor("#1a1d24")
+        self.fig.set_facecolor("#12252b")
         if projection == "3d":
             self.ax = self.fig.add_subplot(111, projection="3d")
-            self.ax.set_facecolor("#15181e")
-            self.ax.tick_params(colors="#8b949e")
+            self.ax.set_facecolor("#0d1d23")
+            self.ax.tick_params(colors="#a6bec1")
             try:
-                self.ax.xaxis.pane.set_facecolor("#15181e")
-                self.ax.yaxis.pane.set_facecolor("#15181e")
-                self.ax.zaxis.pane.set_facecolor("#15181e")
-                self.ax.xaxis.pane.set_edgecolor("#2b303d")
-                self.ax.yaxis.pane.set_edgecolor("#2b303d")
-                self.ax.zaxis.pane.set_edgecolor("#2b303d")
+                self.ax.xaxis.pane.set_facecolor("#0d1d23")
+                self.ax.yaxis.pane.set_facecolor("#0d1d23")
+                self.ax.zaxis.pane.set_facecolor("#0d1d23")
+                self.ax.xaxis.pane.set_edgecolor("#28444d")
+                self.ax.yaxis.pane.set_edgecolor("#28444d")
+                self.ax.zaxis.pane.set_edgecolor("#28444d")
             except Exception:
                 pass
         else:
             self.ax = self.fig.add_subplot(111)
-            self.ax.set_facecolor("#15181e")
-            self.ax.tick_params(colors="#8b949e")
+            self.ax.set_facecolor("#0d1d23")
+            self.ax.tick_params(colors="#a6bec1")
             for spine in self.ax.spines.values():
-                spine.set_color("#2b303d")
-            self.ax.set_xlabel(self.xlabel, color="#8b949e")
-            self.ax.set_ylabel(self.ylabel, color="#8b949e")
+                spine.set_color("#28444d")
+            self.ax.set_xlabel(self.xlabel, color="#a6bec1")
+            self.ax.set_ylabel(self.ylabel, color="#a6bec1")
         try:
             self.fig.tight_layout()      # 每次渲染排一次（渲染已节流，开销可忽略）
         except Exception:
             pass
 
-    def draw(self):
-        from ..core.i18n import tr as _tr
-        self.ax.set_title(_tr(self.title), color="#e6edf3", pad=8, fontdict={"fontweight": 600})
+    def draw(self, title=None):
+        self.ax.set_title(self.title if title is None else title,
+                          color="#ecf7f4", pad=8, fontdict={"fontweight": 700})
         self.canvas.draw_idle()
 
 
 class CanvasPanel(QTabWidget):
     """右侧可视化区。"""
+
+    view_ready = Signal()
 
     _TABS_ZH = ["地形", "面积", "坡度-面积", "剖面", "历史", "3D地形"]
 
@@ -123,6 +128,12 @@ class CanvasPanel(QTabWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
         self._ws = None
+        self._grid = None
+        self._frames_provider = lambda: []
+        self._replay_img = None
+        self._compact = False
+        self._replay_timer = QTimer(self)
+        self._replay_timer.timeout.connect(self._replay_tick)
         self.tab_terrain = _PlotTab(tr("地形高程 (m)"))
         self.tab_area = _PlotTab(tr("汇水面积 log10(m²)"))
         self.tab_slope_area = _PlotTab(tr("坡度-面积"), tr("汇水面积 A (m²)"), tr("坡度 S"))
@@ -131,7 +142,7 @@ class CanvasPanel(QTabWidget):
         self.tab_3d = _PlotTab(tr("3D地形"), tr("X (m)"), tr("Y (m)"))
         self.tab_3d.ax.remove()
         self.tab_3d.ax = self.tab_3d.fig.add_subplot(111, projection="3d")
-        self.tab_3d.ax.set_facecolor("#15181e")
+        self.tab_3d.ax.set_facecolor("#0d1d23")
 
         for i, t in enumerate([self.tab_terrain, self.tab_area, self.tab_slope_area,
                                self.tab_profile, self.tab_history, self.tab_3d]):
@@ -144,78 +155,48 @@ class CanvasPanel(QTabWidget):
         self.btn_pick = QPushButton(tr("取点剖面"))
         self.btn_pick.setCheckable(True)
         self.btn_pick.setToolTip(tr("勾选后在地形图上点两个点，即画出任意方向的地形剖面"))
-        self.btn_pick.setStyleSheet("""
-            QPushButton {
-                background: #1c222c;
-                color: #e6edf3;
-                border: 1px solid #2e3646;
-                border-radius: 6px;
-                padding: 4px 12px;
-                font-weight: 500;
-            }
-            QPushButton:hover {
-                background: #252d3a;
-                border-color: #388bfd;
-            }
-            QPushButton:checked {
-                background: #162a45;
-                border-color: #388bfd;
-                color: #58a6ff;
-                font-weight: 600;
-            }
-        """)
         self.btn_pick.toggled.connect(self._toggle_pick)
         bar.addWidget(self.btn_pick)
         self.pick_hint = QLabel("")
-        self.pick_hint.setStyleSheet("color:#58a6ff; font-weight: 500;")
-        bar.addWidget(self.pick_hint)
-        bar.addStretch()
-        lbl_field = QLabel(tr("查看字段:"))
-        lbl_field.setStyleSheet("color: #8b949e; font-weight: 500;")
-        bar.addWidget(lbl_field)
+        self.pick_hint.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        self.pick_hint.setStyleSheet("color:#69e2bf; font-weight: 500;")
+        bar.addWidget(self.pick_hint, 1)
+        self.lbl_field = QLabel(tr("查看字段:"))
+        self.lbl_field.setStyleSheet("color: #a6bec1; font-weight: 500;")
+        bar.addWidget(self.lbl_field)
         self.field_combo = QComboBox()
-        self.field_combo.setMinimumWidth(190)
+        self.field_combo.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
+        self.field_combo.setMinimumContentsLength(5)
+        self.field_combo.setMinimumWidth(80)
+        self.field_combo.view().setMinimumWidth(240)
         self.field_combo.addItem("topographic__elevation")
         self.field_combo.setToolTip(tr("切换地形页显示的字段（运行越多样组件，可选字段越多）"))
         self.field_combo.currentTextChanged.connect(self._on_view_field_changed)
-        bar.addWidget(self.field_combo)
+        bar.addWidget(self.field_combo, 3)
         wrap = QWidget()
-        wrap.setStyleSheet("background: #161b23; border: 1px solid #262c37; border-radius: 6px; margin: 2px;")
+        control_style = """
+            QWidget#terrainControls {
+                background: #12252b; border: 1px solid #28444d; border-radius: 6px;
+            }
+            QWidget#terrainControls QLabel { background: transparent; }
+            QWidget#terrainControls QPushButton { padding: 4px 6px; }
+            QWidget#terrainControls QPushButton:checked {
+                color: #69e2bf; border-color: #38a887; background: #0d1d23;
+            }
+        """
+        wrap.setObjectName("terrainControls")
+        wrap.setStyleSheet(control_style)
         wrap.setLayout(bar)
         self.tab_terrain.layout().insertWidget(1, wrap)
 
         # ---- 回放条：模拟结束后拖动滑块逐帧回放演化过程 ----
         rbar = QHBoxLayout()
         rbar.setContentsMargins(8, 4, 8, 4)
-        rbar.setSpacing(10)
-        self.btn_play = QPushButton(tr("时间轴回放"))
+        rbar.setSpacing(6)
+        self.btn_play = QPushButton(tr("回放"))
         self.btn_play.setCheckable(True)
         self.btn_play.setEnabled(False)
         self.btn_play.setToolTip(tr("按时间轴回放本次模拟的演化过程"))
-        self.btn_play.setStyleSheet("""
-            QPushButton {
-                background: #1c222c;
-                color: #e6edf3;
-                border: 1px solid #2e3646;
-                border-radius: 6px;
-                padding: 4px 14px;
-                font-weight: 600;
-            }
-            QPushButton:hover {
-                background: #252d3a;
-                border-color: #10b981;
-            }
-            QPushButton:checked {
-                background: #064e3b;
-                border-color: #10b981;
-                color: #ffffff;
-            }
-            QPushButton:disabled {
-                background: #141820;
-                color: #4b5563;
-                border-color: #222834;
-            }
-        """)
         self.btn_play.toggled.connect(self._toggle_replay)
         rbar.addWidget(self.btn_play)
         self.slider = QSlider(Qt.Horizontal)
@@ -224,16 +205,16 @@ class CanvasPanel(QTabWidget):
         self.slider.setStyleSheet("""
             QSlider::groove:horizontal {
                 height: 6px;
-                background: #10141b;
+                background: #0b191e;
                 border-radius: 3px;
-                border: 1px solid #262c37;
+                border: 1px solid #28444d;
             }
             QSlider::sub-page:horizontal {
-                background: #2563eb;
+                background: #38a887;
                 border-radius: 3px;
             }
             QSlider::handle:horizontal {
-                background: #58a6ff;
+                background: #69e2bf;
                 border: 2px solid #ffffff;
                 width: 14px;
                 margin-top: -5px;
@@ -241,21 +222,39 @@ class CanvasPanel(QTabWidget):
                 border-radius: 7px;
             }
             QSlider::handle:horizontal:hover {
-                background: #79b8ff;
+                background: #98f6d6;
             }
         """)
+        self.slider.sliderPressed.connect(lambda: self.btn_play.setChecked(False))
         self.slider.valueChanged.connect(self._on_slider)
         rbar.addWidget(self.slider, stretch=1)
         self.frame_label = QLabel("")
-        self.frame_label.setStyleSheet("color:#8b949e; font-size: 11px; font-weight: 500;")
+        self.frame_label.setStyleSheet("color:#a6bec1; font-size: 11px; font-weight: 500;")
         rbar.addWidget(self.frame_label)
+        self.replay_speed = QComboBox()
+        self.replay_speed.setStyleSheet("QComboBox {padding: 3px 20px 3px 5px;}")
+        self.replay_speed.setToolTip(tr("回放速度"))
+        self.replay_speed.setAccessibleName(tr("回放速度"))
+        for speed in (0.5, 1, 2):
+            self.replay_speed.addItem(f"{speed}×", speed)
+        self.replay_speed.currentIndexChanged.connect(self._set_replay_speed)
+        self.replay_speed.setCurrentIndex(1)
+        self.replay_speed.setEnabled(False)
+        rbar.addWidget(self.replay_speed)
+        self.btn_live = QPushButton(tr("最新"))
+        self.btn_live.setToolTip(tr("返回当前地形"))
+        self.btn_live.setEnabled(False)
+        self.btn_live.clicked.connect(lambda: self._render_tab(0))
+        rbar.addWidget(self.btn_live)
         wrap_r = QWidget()
-        wrap_r.setStyleSheet("background: #161b23; border: 1px solid #262c37; border-radius: 6px; margin: 2px;")
+        wrap_r.setObjectName("terrainControls")
+        wrap_r.setStyleSheet(control_style)
         wrap_r.setLayout(rbar)
         self.tab_terrain.layout().insertWidget(2, wrap_r)
 
-        self.info_label = QLabel(tr("模拟完成后在此交互查看图表 · 单击画布查值 · 滚轮缩放与拖拽平移"))
-        self.info_label.setStyleSheet("color:#656d78; font-size: 11px; padding: 2px 6px;")
+        self._info_hint = tr("模拟完成后在此交互查看图表 · 单击画布查值 · 滚轮缩放与拖拽平移")
+        self.info_label = QLabel(self._info_hint)
+        self.info_label.setStyleSheet("color:#a6bec1; font-size: 11px; padding: 2px 6px;")
         self.info_label.setWordWrap(True)
         wrap2 = QWidget()
         v = QVBoxLayout(wrap2)
@@ -273,14 +272,44 @@ class CanvasPanel(QTabWidget):
         for tab in (self.tab_terrain, self.tab_area):
             tab.canvas.mpl_connect("button_press_event", self._on_click)
 
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        compact = event.size().width() < 390
+        if compact != self._compact:
+            self._compact = compact
+            self.lbl_field.setVisible(not compact)
+            self._update_play_label()
+            self.btn_live.setText("↩" if compact else tr("最新"))
+            self.btn_live.setAccessibleName(tr("返回当前地形"))
+        self.frame_label.setVisible(event.size().width() >= 290)
+
+    def _update_play_label(self):
+        playing = self.btn_play.isChecked()
+        text = tr("暂停回放") if playing else tr("回放")
+        self.btn_play.setText(("Ⅱ" if playing else "▶") if self._compact else text)
+        self.btn_play.setAccessibleName(text)
+
     # ================================================= 更新
     # 性能模型：update_all 只渲染"当前可见的标签页"，其余标记待刷新，
     # 切到时按需渲染（_on_tab_changed）。6 视图全部重画是卡顿根源。
-    def update_all(self, ws, note: str = ""):
+    def _accept_workspace(self, ws):
         self._ws = ws
-        if not ws.has_grid:
-            return
-        if not ("topographic__elevation" in ws.at_node):
+        if not ws.has_grid or "topographic__elevation" not in ws.at_node:
+            return False
+        if self._grid is not ws.grid:
+            first = self._grid is None
+            self._grid = ws.grid
+            self._terrain_img = None
+            self._custom_profiles.clear()
+            self.btn_pick.setChecked(False)
+            if first:
+                self.view_ready.emit()
+        if self._replay_img is not None:
+            self._leave_replay()
+        return True
+
+    def update_all(self, ws, note: str = ""):
+        if not self._accept_workspace(ws):
             return
         self._refresh_field_combo()
         idx = self.currentIndex()
@@ -295,10 +324,7 @@ class CanvasPanel(QTabWidget):
         面积、坡度-面积、剖面、历史和 3D 都不在这里重建。它们标成待刷新，
         等这次运行结束（update_all）或用户切到该页时再画。
         """
-        self._ws = ws
-        if not ws.has_grid:
-            return
-        if not ("topographic__elevation" in ws.at_node):
+        if not self._accept_workspace(ws):
             return
         shown = self.field_combo.currentText()
         self._refresh_field_combo()
@@ -321,8 +347,8 @@ class CanvasPanel(QTabWidget):
             return False
         vals = np.asarray(ws.at_node[field], dtype=float)
         grid = ws.grid
-        shape = getattr(grid, "shape", None)
-        if shape is None or len(shape) != 2 or grid.number_of_nodes != int(shape[0] * shape[1]):
+        shape = plots.raster_shape(grid)
+        if shape is None:
             return False
         current = img.get_array()
         if current is None or tuple(np.shape(current)) != (int(shape[0]), int(shape[1])):
@@ -330,8 +356,8 @@ class CanvasPanel(QTabWidget):
         finite = np.isfinite(vals)
         if not finite.any():
             return False
-        vmin = float(np.min(vals[finite]))
-        vmax = float(np.max(vals[finite]))
+        valid = vals if finite.all() else vals[finite]
+        vmin, vmax = float(np.min(valid)), float(np.max(valid))
         if vmax <= vmin:
             vmax = vmin + 1e-9
         img.set_data(vals.reshape(shape))
@@ -369,6 +395,7 @@ class CanvasPanel(QTabWidget):
         grid = ws.grid
         z = ws.at_node["topographic__elevation"]
         if idx == 0:
+            self._leave_replay()
             self.tab_terrain.reset_ax()
             ax = self.tab_terrain.ax
             # 字段查看器：显示下拉框选中的字段（缺数据时回退高程）
@@ -393,30 +420,32 @@ class CanvasPanel(QTabWidget):
                                  cmap="viridis", colorbar_fig=self.tab_area.fig)
             else:
                 ax.text(0.5, 0.5, tr("运行含汇流组件后显示"), transform=ax.transAxes,
-                        ha="center", va="center", color="#8b949e")
+                        ha="center", va="center", color="#a6bec1")
             self.tab_area.draw()
         elif idx == 2:
             self.tab_slope_area.ax.clear()
-            self.tab_slope_area.ax.set_facecolor("#15181e")
-            self.tab_slope_area.ax.tick_params(colors="#8b949e")
+            self.tab_slope_area.ax.set_facecolor("#0d1d23")
+            self.tab_slope_area.ax.tick_params(colors="#a6bec1")
             for spine in self.tab_slope_area.ax.spines.values():
-                spine.set_color("#2b303d")
+                spine.set_color("#28444d")
             plots.draw_slope_area(self.tab_slope_area.ax, ws)
             self.tab_slope_area.draw()
         elif idx == 3:
             self._render_profile_tab()
         elif idx == 4:
             self.tab_history.ax.clear()
-            self.tab_history.ax.set_facecolor("#15181e")
-            self.tab_history.ax.tick_params(colors="#8b949e")
+            self.tab_history.ax.set_facecolor("#0d1d23")
+            self.tab_history.ax.tick_params(colors="#a6bec1")
             for spine in self.tab_history.ax.spines.values():
-                spine.set_color("#2b303d")
+                spine.set_color("#28444d")
             plots.draw_history(self.tab_history.ax, ws)
             self.tab_history.draw()
         elif idx == 5:
             self._render_3d()
 
     def _on_tab_changed(self, idx):
+        if idx != 0:
+            self.btn_play.setChecked(False)
         if idx in self._dirty:
             self._render_tab(idx)
 
@@ -448,12 +477,12 @@ class CanvasPanel(QTabWidget):
         fields = self._plottable_fields(self._ws)
         cur = self.field_combo.currentText() or "topographic__elevation"
         if fields and [self.field_combo.itemText(i) for i in range(self.field_combo.count())] != fields:
-            self.field_combo.blockSignals(True)
-            self.field_combo.clear()
-            self.field_combo.addItems(fields)
-            self.field_combo.blockSignals(False)
-        if cur in fields:
-            self.field_combo.setCurrentText(cur)
+            # Restore a retained field without firing an extra full axes rebuild.
+            with QSignalBlocker(self.field_combo):
+                self.field_combo.clear()
+                self.field_combo.addItems(fields)
+                if cur in fields:
+                    self.field_combo.setCurrentText(cur)
 
     def _on_view_field_changed(self, field):
         if self._ws and self._ws.has_grid:
@@ -465,84 +494,122 @@ class CanvasPanel(QTabWidget):
         self._frames_provider = fn
         self.update_replay_range(len(fn() or []))
 
+    def _set_replay_speed(self):
+        self._replay_timer.setInterval(round(100 / self.replay_speed.currentData()))
+
+    def _frame_number(self, i, n):
+        with QSignalBlocker(self.slider):
+            self.slider.setValue(i)
+        self.frame_label.setText(f"{i + 1}/{n}" if n >= 2 else "")
+
     def update_replay_range(self, n: int):
-        self.slider.blockSignals(True)
-        self.slider.setRange(0, max(0, n - 1))
+        with QSignalBlocker(self.slider):
+            self.slider.setRange(0, max(0, n - 1))
         self.slider.setEnabled(n >= 2)
         self.btn_play.setEnabled(n >= 2)
+        self.replay_speed.setEnabled(n >= 2)
         if n < 2:
-            self.slider.setValue(0)
-            self.btn_play.setChecked(False)
-            self.frame_label.setText("")
-        self.slider.blockSignals(False)
+            self._leave_replay()
+        if self._replay_img is None:
+            self._frame_number(max(0, n - 1), n)
+
+    def _leave_replay(self):
+        self.btn_play.setChecked(False)
+        self.info_label.setText(self._info_hint)
+        self._replay_img = None
+        self.btn_live.setEnabled(False)
+        self.btn_pick.setEnabled(True)
+        if self.slider.isEnabled():
+            self._frame_number(self.slider.maximum(), self.slider.maximum() + 1)
 
     def _toggle_replay(self, on):
-        if on:
-            frames = self._frames_provider() or []
-            if len(frames) < 2:
-                self.btn_play.setChecked(False)
-                return
-            if self.slider.value() >= len(frames) - 1:
-                self.slider.setValue(0)          # 从头播
-            self._replay_timer.start()
-        else:
+        self._update_play_label()
+        if not on:
             self._replay_timer.stop()
+            return
+        frames = self._frames_provider() or []
+        if len(frames) < 2:
+            self.btn_play.setChecked(False)
+            return
+        if self.slider.value() >= len(frames) - 1:
+            self.slider.setValue(0)
+        elif self._replay_img is None:
+            self._on_slider(self.slider.value())
+        if self.btn_play.isChecked():
+            self._replay_timer.start()
 
     def _replay_tick(self):
         frames = self._frames_provider() or []
         nxt = self.slider.value() + 1
-        if nxt >= len(frames):
-            self.btn_play.setChecked(False)      # 播完自动停
-            self._replay_timer.stop()
-            return
-        self.slider.setValue(nxt)
+        if nxt < len(frames):
+            self.slider.setValue(nxt)
+        if nxt >= len(frames) - 1:
+            self.btn_play.setChecked(False)
 
     def _on_slider(self, i):
         frames = self._frames_provider() or []
         if not (0 <= i < len(frames)):
             return
         try:
-            self._on_slider_inner(i)
+            self._on_slider_inner(i, frames)
         except Exception as e:
-            self.tab_terrain.ax.clear()
-            self.tab_terrain.ax.text(0.5, 0.5, tr("渲染出错") + f": {type(e).__name__}",
-                                     transform=self.tab_terrain.ax.transAxes,
-                                     ha="center", va="center", color="orange")
-            self.tab_terrain.draw()
+            self._replay_error(tr("渲染出错") + f": {type(e).__name__}")
 
-    def _on_slider_inner(self, i):
-        frames = self._frames_provider() or []
-        if not (0 <= i < len(frames)):
-            return
-        z, vmin, vmax, title = frames[i]
+    def _replay_error(self, message):
+        self._leave_replay()
+        self._terrain_img = None
+        self.tab_terrain.reset_ax()
+        ax = self.tab_terrain.ax
+        ax.text(0.5, 0.5, message, transform=ax.transAxes,
+                ha="center", va="center", color="orange")
+        self.tab_terrain.draw()
+        self.btn_live.setEnabled(True)
+
+    def _on_slider_inner(self, i, frames):
+        from ..core.animate import frame_limits
+        z, _, _, title = frames[i]
         tab = self.tab_terrain
-        tab.reset_ax()
-        shape = getattr(self._ws.grid, "shape", None) if (self._ws and self._ws.has_grid) else None
-        compatible = (shape is not None and len(shape) == 2
-                      and shape[0] * shape[1] == int(z.size))
-        if not compatible:
-            # 网格已重建为不同形状：旧帧无法映射，提示而不是崩溃
-            tab.ax.text(0.5, 0.5, tr("回放帧与当前网格形状不符（网格已重建）"),
-                        transform=tab.ax.transAxes, ha="center", va="center", color="orange")
-            tab.draw()
+        grid = self._ws.grid if self._ws and self._ws.has_grid else None
+        # An unstructured snapshot is already resampled to an 80 x 80 raster.
+        if grid is None or z.shape != (plots.raster_shape(grid) or (80, 80)):
+            self._replay_error(tr("回放帧与当前网格形状不符（网格已重建）"))
             return
-        tab.ax.imshow(np.asarray(z, float).reshape(shape), origin="lower",
-                      cmap="terrain", vmin=vmin, vmax=vmax, interpolation="nearest")
-        tab.ax.set_title(f"{title} ｜ {tr('高程 (m)')} {vmin:.0f}~{vmax:.0f}")
-        tab.draw()
+        image = self._replay_img
+        if image is None or image.axes is not tab.ax:
+            self._terrain_img = None
+            self.btn_pick.setChecked(False)
+            self.btn_pick.setEnabled(False)
+            self.btn_live.setEnabled(True)
+            with QSignalBlocker(self.field_combo):
+                self.field_combo.setCurrentText("topographic__elevation")
+            tab.reset_ax()
+            vmin, vmax = frame_limits(frames)
+            image = tab.ax.imshow(z, origin="lower", cmap="terrain", vmin=vmin, vmax=vmax,
+                                  extent=plots.image_extent(grid, z.shape), interpolation="nearest")
+            plots.add_colorbar(tab.fig, tab.ax, image)
+            self._replay_img = image
+        else:
+            # Preserve zoom/pan, color scale and toolbar history between frames.
+            image.set_data(z)
+        self._frame_number(i, len(frames))
+        if self.info_label.text() != self._info_hint:
+            self.info_label.setText(self._info_hint)
+        if self._compact:
+            title = title.rsplit("  ", 1)[-1]
+        tab.draw(title if self.width() < 290 else f"{title}  ·  {tr('高程 (m)')}")
 
     def _render_profile_tab(self):
         ax = self.tab_profile.ax
         ax.clear()
-        ax.set_facecolor("#15181e")
-        ax.tick_params(colors="#8b949e")
+        ax.set_facecolor("#0d1d23")
+        ax.tick_params(colors="#a6bec1")
         for spine in ax.spines.values():
-            spine.set_color("#2b303d")
+            spine.set_color("#28444d")
         plots.draw_river_profile(ax, self._ws)
         for label, dists, elevs in self._custom_profiles:
             ax.plot(dists, elevs, lw=2.0, color="#f59e0b", label=label)
         if self._custom_profiles:
-            ax.legend(facecolor="#212530", edgecolor="#373e4d", labelcolor="#e6edf3")
+            ax.legend(facecolor="#212530", edgecolor="#373e4d", labelcolor="#ecf7f4")
         self.tab_profile.draw()
 
     def _render_3d(self, z=None):
@@ -558,9 +625,9 @@ class CanvasPanel(QTabWidget):
             tab.draw()
             return
         plots.draw_3d(tab.ax, ws.grid, z)
-        tab.ax.set_xlabel("X (m)", color="#8b949e")
-        tab.ax.set_ylabel("Y (m)", color="#8b949e")
-        tab.ax.set_zlabel(tr("高程 (m)"), color="#8b949e")
+        tab.ax.set_xlabel("X (m)", color="#a6bec1")
+        tab.ax.set_ylabel("Y (m)", color="#a6bec1")
+        tab.ax.set_zlabel(tr("高程 (m)"), color="#a6bec1")
         tab.draw()
 
     def refresh_3d_only(self):
@@ -569,7 +636,8 @@ class CanvasPanel(QTabWidget):
 
     # ================================================= 点击查值
     def _on_click(self, event):
-        if event.inaxes is None or event.xdata is None or self._ws is None:
+        if (event.inaxes not in (self.tab_terrain.ax, self.tab_area.ax)
+                or event.xdata is None or event.ydata is None or self._ws is None):
             return
         if getattr(event.canvas, "toolbar", None) is not None and event.canvas.toolbar.mode:
             return                        # 平移/缩放模式下不响应
@@ -578,6 +646,16 @@ class CanvasPanel(QTabWidget):
             return
         x, y = float(event.xdata), float(event.ydata)
         g = ws.grid
+        if self._replay_img is not None and event.inaxes is self.tab_terrain.ax:
+            # A historical frame contains only elevation, not today's live fields.
+            self.btn_play.setChecked(False)
+            data = self._replay_img.get_array()
+            x0, x1, y0, y1 = self._replay_img.get_extent()
+            col = int(np.floor((x - x0) / (x1 - x0) * data.shape[1]))
+            row = int(np.floor((y - y0) / (y1 - y0) * data.shape[0]))
+            if 0 <= row < data.shape[0] and 0 <= col < data.shape[1]:
+                self.info_label.setText(tr("回放  ·  高程 {0} m").format(f"{data[row, col]:.5g}"))
+            return
         if self._picking and event.inaxes is self.tab_terrain.ax:
             self._handle_pick(x, y, g)
             return
@@ -598,7 +676,7 @@ class CanvasPanel(QTabWidget):
                 shown += 1
             except Exception:
                 continue
-        self.info_label.setText("[采样数值] " + "  |  ".join(parts))
+        self.info_label.setText(tr("采样数值") + "  ·  " + "  |  ".join(parts))
 
     # ================================================= 取点剖面
     def _toggle_pick(self, on):

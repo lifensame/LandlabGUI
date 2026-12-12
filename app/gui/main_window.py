@@ -747,36 +747,49 @@ class MainWindow(QMainWindow):
         else:
             self.canvas.update_all(self.ws)
 
-    def _collect_frame(self, z):
-        shape = getattr(self.ws.grid, "shape", None)
-        is_raster = shape and len(shape) == 2 and (shape[0] * shape[1] == z.size)
-        z2d = z.reshape(shape) if is_raster else None
-        if z2d is None and hasattr(self.ws.grid, "x_of_node") and hasattr(self.ws.grid, "y_of_node"):
-            try:
-                from scipy.interpolate import griddata
-                g = self.ws.grid
-                x, y = g.x_of_node, g.y_of_node
-                xi = np.linspace(x.min(), x.max(), 80)
-                yi = np.linspace(y.min(), y.max(), 80)
-                XI, YI = np.meshgrid(xi, yi)
-                z2d = griddata((x, y), z, (XI, YI), method="nearest")
-            except Exception:
-                z2d = None
-        if z2d is None:
+    def _collect_frame(self, z, step=None):
+        from ..core import plots
+        grid = self.ws.grid
+        if grid is None or z.size != grid.number_of_nodes:
             return
-        vmin, vmax = float(np.nanmin(z2d)), float(np.nanmax(z2d))
+        if getattr(self, "_frame_grid", None) is not grid:
+            # Code-editor runs may replace the grid outside the normal new-grid flow.
+            if self._frames:
+                self._frames_clear()
+            self._frame_grid = grid
+            self._preview_nodes = None
+        shape = plots.raster_shape(grid)
+        if shape is not None:
+            z2d = z.reshape(shape)
+        else:
+            # Same grid, new elevations: recompute neither the tree nor the target mesh.
+            if self._preview_nodes is None:
+                try:
+                    self._preview_nodes = plots.preview_nodes(grid)
+                except (AttributeError, ValueError, ImportError):
+                    return
+            z2d = z.reshape(-1)[self._preview_nodes]
+        finite = np.isfinite(z2d)
+        if not finite.any():
+            return
+        valid = z2d if finite.all() else z2d[finite]
+        vmin, vmax = float(np.min(valid)), float(np.max(valid))
         self._frame_vlims[0] = vmin if self._frame_vlims[0] is None else min(self._frame_vlims[0], vmin)
         self._frame_vlims[1] = vmax if self._frame_vlims[1] is None else max(self._frame_vlims[1], vmax)
-        step = self.ws.history[-1][0] if self.ws.history else len(self._frames)
-        title = f"{self.ws.grid_info.get('type', '')}  第 {step} 步"
-        z32 = np.asarray(z2d, dtype=np.float32)      # 动画精度足够，内存减半
+        if step is None:
+            step = self.ws.history[-1][0] if self.ws.history else len(self._frames)
+        title = self.ws.grid_info.get('type', '') + "  " + tr("第 {0} 步").format(step)
+        z32 = np.array(z2d, dtype=np.float32, copy=True)
         self._frames.append((z32, self._frame_vlims[0], self._frame_vlims[1], title))
         self._frame_bytes += z32.nbytes
-        # 控制内存：超过 400 帧或 150MB 时等间隔抽稀
-        if len(self._frames) > 400 or self._frame_bytes > 150_000_000:
-            frames = self._frames[::2] + [self._frames[-1]]
-            self._frames = frames
-            self._frame_bytes = sum(f[0].nbytes for f in frames)
+        # Preserve both endpoints once. The old [::2] + [last] repeated the
+        # newest frame on odd lengths, including the first reduction at 401.
+        while len(self._frames) > 400 or (self._frame_bytes > 150_000_000 and len(self._frames) > 1):
+            if len(self._frames) == 2:
+                self._frames = self._frames[-1:]
+            else:
+                self._frames = self._frames[:-1:2] + self._frames[-1:]
+            self._frame_bytes = sum(f[0].nbytes for f in self._frames)
         self.act_anim.setEnabled(len(self._frames) >= 2)
         self.canvas.update_replay_range(len(self._frames))
         self._update_status_pills()
@@ -785,6 +798,8 @@ class MainWindow(QMainWindow):
         self._frames.clear()
         self._frame_vlims = [None, None]
         self._frame_bytes = 0
+        self._frame_grid = None
+        self._preview_nodes = None
         self.act_anim.setEnabled(False)
         self.canvas.update_replay_range(0)
         self._update_status_pills()
