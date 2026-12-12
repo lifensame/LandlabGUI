@@ -1,356 +1,351 @@
-"""
-深色主题：现代 Studio Dark QSS 样式表 + matplotlib 深度协调配色。
-main.py 启动时调用 apply(app) 一次即可。
-"""
-
+"""Terrain workbench: dark slate, topographic mint and warm survey markers."""
 from __future__ import annotations
 
 import matplotlib
+from PySide6.QtCore import QPointF, QRectF, Qt
+from PySide6.QtGui import QColor, QPainter, QPalette, QPen
+from PySide6.QtWidgets import QProxyStyle, QStyle
 
-# =====================================================================
-# 现代科学工作室深色调色板 (Studio Dark Palette - Slate & Carbon)
-# =====================================================================
-BG_ROOT      = "#0d1117"   # 窗口最底层暗空背景
-BG_PANEL     = "#161b22"   # 工作区、Docks、画布面板底色
-BG_CARD      = "#1c212c"   # 分组容器卡片、对话框底色
-BG_LIGHT     = "#212733"   # 按钮默认底色、菜单悬停
-BG_HOVER     = "#2c3342"   # 悬停强调
-BG_INPUT     = "#0f131a"   # 输入框、列表内部底色
-
-BORDER       = "#262c37"   # 极细边框
-BORDER_LIGHT = "#333b4b"   # 高亮边框、控件边缘
-BORDER_FOCUS = "#388bfd"   # 科技蓝焦点呼吸框
-
-TEXT         = "#f0f6fc"   # 主要文本（高对比净白）
-TEXT_MUTED   = "#8b949e"   # 次要文本、参数标签、说明文字
-TEXT_DIM     = "#656d78"   # 极弱辅助文字
-
-ACCENT       = "#2563eb"   # 科技蓝（主选区、高亮）
-ACCENT_LIGHT = "#58a6ff"
-ACCENT_GREEN = "#10b981"   # 翡翠绿（运行按钮、成功）
-ACCENT_RED   = "#f43f5e"   # 珊瑚红（停止按钮、删除）
-ACCENT_AMBER = "#f59e0b"   # 琥珀黄（告警、提示）
-SEL          = "#1b3152"   # 柔和选中背景
+BG_ROOT      = "#0B191E"
+BG_PANEL     = "#12252B"
+BG_CARD      = "#162E36"
+BG_LIGHT     = "#1B363D"
+BG_HOVER     = "#24474D"
+BG_INPUT     = "#0D1D23"
+BORDER       = "#28444D"
+BORDER_LIGHT = "#395C64"
+BORDER_FOCUS = "#82EACB"
+TEXT         = "#ECF7F4"
+TEXT_MUTED   = "#A6BEC1"
+TEXT_DIM     = "#77959A"
+ACCENT       = "#176754"
+ACCENT_LIGHT = "#69E2BF"
+ACCENT_GREEN = "#3ED2A6"
+ACCENT_RED   = "#FF9C95"
+ACCENT_AMBER = "#F7B866"
+SEL          = "#205249"
 
 DARK_QSS = f"""
-/* 全局基础设置 */
-QMainWindow, QDialog, QWidget {{
-    background: {BG_ROOT};
+QWidget {{
     color: {TEXT};
-    font-family: "Microsoft YaHei UI", "Segoe UI", -apple-system, sans-serif;
+    font-family: "Microsoft YaHei UI", "Segoe UI", "Noto Sans CJK SC", sans-serif;
     font-size: 12px;
 }}
-
-/* 菜单栏与上下文菜单 */
+QMainWindow, QDialog, QScrollArea, QStatusBar, QTabWidget {{
+    background: {BG_ROOT};
+}}
+QMainWindow::separator, QSplitter::handle {{
+    background: {BG_ROOT};
+    height: 5px;
+    width: 5px;
+}}
+QMainWindow::separator:hover, QSplitter::handle:hover {{
+    background: {BORDER_LIGHT};
+}}
+QLabel, QCheckBox, QRadioButton {{ background: transparent; }}
 QMenuBar {{
-    background: #11141b;
+    background: {BG_ROOT};
     color: {TEXT_MUTED};
-    border-bottom: 1px solid {BORDER};
-    padding: 3px 8px;
-    font-size: 12px;
+    padding: 1px 5px;
 }}
 QMenuBar::item {{
     background: transparent;
-    padding: 5px 12px;
+    padding: 4px 10px;
     border-radius: 4px;
 }}
-QMenuBar::item:selected {{
-    background: {BG_LIGHT};
-    color: #ffffff;
-}}
-QMenu {{
-    background: #161b23;
-    color: {TEXT};
+QMenu, QComboBox QAbstractItemView, QToolTip {{
+    background: {BG_CARD};
     border: 1px solid {BORDER_LIGHT};
-    border-radius: 6px;
     padding: 4px;
+    color: {TEXT};
 }}
 QMenu::item {{
-    padding: 6px 24px 6px 12px;
-    border-radius: 4px;
+    padding: 6px 24px;
+    border-radius: 3px;
 }}
-QMenu::item:selected {{
+QMenu::item:selected, QMenuBar::item:selected {{
     background: {SEL};
-    color: {ACCENT_LIGHT};
+    color: {TEXT};
 }}
 QMenu::separator {{
     height: 1px;
     background: {BORDER};
-    margin: 4px 8px;
+    margin: 4px;
 }}
-
-/* 工具栏（若开启则显示极简风格） */
 QToolBar {{
     background: {BG_PANEL};
-    border-bottom: 1px solid {BORDER};
+    spacing: 4px;
+    padding: 3px 6px;
+}}
+QToolBar#terrainToolbar {{
+    background: {BG_CARD};
+    border-top: 1px solid {BORDER};
+    border-bottom: 1px solid {BORDER_LIGHT};
+    padding: 5px 10px;
     spacing: 6px;
-    padding: 4px 8px;
+}}
+QToolBar::separator {{
+    width: 1px;
+    background: {BORDER_LIGHT};
+    margin: 4px 6px;
+}}
+QLabel#workbenchName {{
+    font: bold 17px "Segoe UI", "Noto Sans", sans-serif;
+    color: {TEXT};
+    padding-right: 5px;
+}}
+QToolButton, QPushButton {{
+    color: {TEXT};
+    border: 1px solid {BORDER_LIGHT};
+    border-radius: 5px;
+    padding: 5px 10px;
+    background: {BG_LIGHT};
 }}
 QToolButton {{
     background: transparent;
-    color: {TEXT};
-    border: 1px solid transparent;
-    border-radius: 6px;
-    padding: 5px 10px;
-    font-weight: 500;
+    border-color: transparent;
+    padding: 4px 7px;
 }}
-QToolButton:hover {{
-    background: {BG_LIGHT};
-    border-color: {BORDER_LIGHT};
-    color: #ffffff;
-}}
-QToolButton:pressed {{
-    background: {SEL};
-}}
-
-/* 核心通用按钮 */
-QPushButton {{
-    background: {BG_LIGHT};
-    color: {TEXT};
-    border: 1px solid {BORDER_LIGHT};
-    border-radius: 6px;
-    padding: 6px 14px;
-    font-weight: 500;
-}}
-QPushButton:hover {{
+QToolButton:hover, QPushButton:hover {{
     background: {BG_HOVER};
-    border-color: {ACCENT_LIGHT};
-    color: #ffffff;
+    border-color: {BORDER_LIGHT};
+    color: white;
 }}
-QPushButton:pressed {{
+QToolButton:pressed, QToolButton:checked, QPushButton:checked, QPushButton:pressed {{
     background: {SEL};
+    border-color: {ACCENT};
+    color: {ACCENT_LIGHT};
+}}
+QPushButton#editStep {{ color: {ACCENT_LIGHT}; }}
+QPushButton#deleteStep {{ color: {ACCENT_RED}; }}
+QPushButton#stopWorkflow:enabled {{
+    background: #582C32;
+    border-color: #BA625C;
+    color: #FFDEDD;
+    font-weight: bold;
+}}
+QPushButton#stopWorkflow:hover:enabled {{ background: #833E43; }}
+QPushButton#runWorkflow:enabled, QPushButton#choosePreset {{
+    background: {ACCENT_LIGHT};
+    border-color: {ACCENT_LIGHT};
+    color: #082F2A;
+    font-weight: bold;
+}}
+QPushButton#runWorkflow:hover:enabled, QPushButton#choosePreset:hover {{
+    background: #9DF3D7;
+}}
+QPushButton#runWorkflow:pressed:enabled, QPushButton#choosePreset:pressed {{
+    background: #43BF9F;
+}}
+QPushButton:disabled, QToolButton:disabled, QCheckBox:disabled, QMenu::item:disabled {{
+    color: {TEXT_DIM};
 }}
 QPushButton:disabled {{
-    background: {BG_PANEL};
-    color: {TEXT_DIM};
+    background: {BG_ROOT};
     border-color: {BORDER};
 }}
-
-/* 输入框、下拉框、微调器 */
-QLineEdit, QPlainTextEdit, QTextEdit, QSpinBox, QDoubleSpinBox {{
+QLabel#duration {{
+    font-size: 18px;
+    font-weight: bold;
+    color: {ACCENT_AMBER};
+}}
+QLabel#startTitle {{
+    font-weight: bold;
+    font-size: 22px;
+    color: {TEXT};
+}}
+QLabel#startText {{ font-size: 13px; color: #C9DEDC; }}
+QPushButton#showCanvas {{ background: {BG_PANEL}; color: {TEXT}; }}
+QPushButton#showCanvas:hover {{ background: {BG_HOVER}; }}
+QLabel#workflowTip {{ color: {TEXT_MUTED}; font-size: 11px; }}
+QLabel#gridDescription {{
+    color: {ACCENT_LIGHT};
+    background: {BG_INPUT};
+    border-left: 2px solid {ACCENT};
+    padding: 6px;
+}}
+QLineEdit, QPlainTextEdit, QTextEdit {{
     background: {BG_INPUT};
     color: {TEXT};
-    border: 1px solid {BORDER};
-    border-radius: 6px;
-    padding: 5px 8px;
-    selection-background-color: {ACCENT};
-}}
-QLineEdit:focus, QPlainTextEdit:focus, QTextEdit:focus, QSpinBox:focus, QDoubleSpinBox:focus {{
-    border: 1px solid {BORDER_FOCUS};
-    background: #141822;
-}}
-QComboBox {{
-    background: {BG_LIGHT};
-    color: {TEXT};
     border: 1px solid {BORDER_LIGHT};
-    border-radius: 6px;
-    padding: 5px 10px;
-}}
-QComboBox:hover {{
-    border-color: {ACCENT};
-}}
-QComboBox::drop-down {{
-    border: none;
-    width: 20px;
-}}
-QComboBox QAbstractItemView {{
-    background: #1d212a;
-    color: {TEXT};
-    border: 1px solid {BORDER_LIGHT};
-    border-radius: 6px;
+    border-radius: 4px;
+    padding: 4px 6px;
     selection-background-color: {ACCENT};
-    padding: 4px;
+    selection-color: white;
 }}
-
-/* 树列表与表格 */
+QSpinBox, QDoubleSpinBox, QComboBox {{ min-height: 26px; }}
+QComboBox:hover {{ border-color: {ACCENT_LIGHT}; }}
 QTreeWidget, QListWidget, QListView, QTableWidget {{
     background: {BG_INPUT};
     color: {TEXT};
     border: 1px solid {BORDER};
-    border-radius: 6px;
-    padding: 4px;
-    outline: none;
+    border-radius: 4px;
+    padding: 2px;
+    selection-background-color: {SEL};
+    selection-color: white;
 }}
 QTreeWidget::item, QListWidget::item {{
-    padding: 5px 8px;
-    margin: 1px 0;
-    border-radius: 4px;
+    padding: 4px;
+    border-radius: 3px;
 }}
 QTreeWidget::item:hover, QListWidget::item:hover {{
-    background: {BG_CARD};
+    background: {BG_HOVER};
 }}
 QTreeWidget::item:selected, QListWidget::item:selected {{
     background: {SEL};
-    color: #ffffff;
+    color: white;
+}}
+QTreeWidget::item:has-children {{
+    color: {ACCENT_LIGHT};
 }}
 QHeaderView::section {{
-    background: {BG_PANEL};
+    background: {BG_CARD};
     color: {TEXT_MUTED};
     border: none;
     border-right: 1px solid {BORDER};
     border-bottom: 1px solid {BORDER};
     padding: 6px;
-    font-weight: 600;
 }}
-
-/* 现代化卡片式 GroupBox */
 QGroupBox {{
     background: {BG_PANEL};
     border: 1px solid {BORDER};
-    border-radius: 8px;
-    margin-top: 16px;
-    padding: 16px 12px 12px 12px;
-    font-weight: 600;
-    color: {TEXT_MUTED};
+    border-radius: 6px;
+    margin-top: 10px;
+    padding: 12px 5px 4px 5px;
 }}
 QGroupBox::title {{
     subcontrol-origin: margin;
     subcontrol-position: top left;
-    left: 12px;
-    top: 1px;
-    padding: 2px 10px;
-    background: {BG_CARD};
-    border: 1px solid {BORDER_LIGHT};
-    border-radius: 4px;
-    color: {TEXT};
-    font-size: 11px;
-    font-weight: 600;
+    left: 10px;
+    padding: 0px 6px;
+    background: {BG_PANEL};
+    color: {ACCENT_LIGHT};
+    font-weight: bold;
 }}
-
-/* 现代化胶囊 Tab 页 */
 QTabWidget::pane {{
     border: 1px solid {BORDER};
     background: {BG_PANEL};
-    border-radius: 6px;
-    top: -1px;
 }}
 QTabBar::tab {{
-    background: transparent;
+    background: {BG_ROOT};
     color: {TEXT_MUTED};
-    padding: 7px 18px;
-    border-radius: 6px 6px 0 0;
-    margin: 2px 2px 0 2px;
-    font-weight: 500;
+    padding: 7px 10px;
+    border-bottom: 2px solid transparent;
 }}
 QTabBar::tab:hover {{
+    color: white;
     background: {BG_LIGHT};
-    color: {TEXT};
 }}
 QTabBar::tab:selected {{
     background: {BG_PANEL};
-    color: #ffffff;
+    color: {ACCENT_LIGHT};
     border-bottom: 2px solid {ACCENT_LIGHT};
-    font-weight: 600;
+    font-weight: bold;
 }}
-
-/* 停靠面板 */
-QDockWidget {{
-    color: {TEXT};
-    titlebar-close-icon: none;
-}}
+QDockWidget {{ color: {TEXT}; }}
 QDockWidget::title {{
     background: {BG_PANEL};
-    padding: 7px 12px;
-    border-bottom: 1px solid {BORDER};
-    font-weight: 600;
-    font-size: 12px;
-}}
-
-/* 状态栏与进度条 */
-QStatusBar {{
-    background: #0b0e14;
     color: {TEXT_MUTED};
+    padding: 5px 10px;
+    border-bottom: 1px solid {BORDER};
+    font-weight: bold;
+}}
+QStatusBar {{
     border-top: 1px solid {BORDER};
+    padding: 2px 6px;
+}}
+QStatusBar::item {{ border: none; }}
+QStatusBar QLabel {{ color: {TEXT_MUTED}; }}
+QStatusBar QLabel[metric="true"] {{
+    background: {BG_PANEL};
+    color: {ACCENT_LIGHT};
+    border-radius: 3px;
     padding: 2px 8px;
+    font-size: 11px;
 }}
 QProgressBar {{
     background: {BG_INPUT};
     border: 1px solid {BORDER};
-    border-radius: 5px;
-    color: #ffffff;
+    border-radius: 4px;
+    color: white;
     text-align: center;
     font-size: 11px;
-    height: 14px;
 }}
 QProgressBar::chunk {{
-    background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #1d4ed8, stop:1 {ACCENT_LIGHT});
-    border-radius: 4px;
+    background: {ACCENT};
+    border-radius: 3px;
 }}
-
-/* 浮动提示 */
-QToolTip {{
-    background: #181b22;
-    color: {TEXT};
-    border: 1px solid {BORDER_LIGHT};
-    border-radius: 6px;
-    padding: 6px 10px;
-    font-size: 12px;
-}}
-
-/* 极简现代化滚动条 */
-QScrollBar:vertical {{
-    background: transparent;
-    width: 8px;
-    margin: 0px;
-}}
-QScrollBar::handle:vertical {{
-    background: #373e4d;
+QScrollBar:vertical {{ background: transparent; width: 10px; margin: 0px; }}
+QScrollBar:horizontal {{ background: transparent; height: 10px; margin: 0px; }}
+QScrollBar::handle:vertical, QScrollBar::handle:horizontal {{
+    background: {BORDER_LIGHT};
     border-radius: 4px;
     min-height: 24px;
-}}
-QScrollBar::handle:vertical:hover {{
-    background: {ACCENT};
-}}
-QScrollBar:horizontal {{
-    background: transparent;
-    height: 8px;
-    margin: 0px;
-}}
-QScrollBar::handle:horizontal {{
-    background: #373e4d;
-    border-radius: 4px;
     min-width: 24px;
 }}
-QScrollBar::handle:horizontal:hover {{
-    background: {ACCENT};
+QScrollBar::handle:vertical:hover, QScrollBar::handle:horizontal:hover {{
+    background: {ACCENT_LIGHT};
 }}
-QScrollBar::add-line, QScrollBar::sub-line {{
-    width: 0px;
-    height: 0px;
+QScrollBar::add-line, QScrollBar::sub-line {{ width: 0px; height: 0px; }}
+QCheckBox, QRadioButton {{ spacing: 6px; }}
+QLineEdit:focus, QPlainTextEdit:focus, QTextEdit:focus, QTreeWidget:focus, QListWidget:focus,
+QPushButton:focus, QToolButton:focus {{
+    border: 1px solid {BORDER_FOCUS};
 }}
-
-/* 辅助控件 */
-QCheckBox {{
-    color: {TEXT};
-    spacing: 7px;
-}}
-QCheckBox::indicator {{
-    width: 15px;
-    height: 15px;
-    border: 1px solid {BORDER_LIGHT};
-    border-radius: 4px;
-    background: {BG_INPUT};
-}}
-QCheckBox::indicator:checked {{
-    background: {ACCENT};
-    border-color: {ACCENT};
-}}
-QLabel {{
-    color: {TEXT};
-    background: transparent;
-}}
-QSplitter::handle {{
-    background: {BG_ROOT};
-}}
-QSplitter::handle:hover {{
-    background: {ACCENT};
+QPushButton#runWorkflow:focus, QPushButton#choosePreset:focus {{
+    border: 1px solid {ACCENT_AMBER};
 }}
 """
 
 
+class _TerrainStyle(QProxyStyle):
+    """Keep selection shape visible without relying on color or external tick assets."""
+
+    def drawPrimitive(self, element, option, painter, widget=None):
+        if element not in (QStyle.PE_IndicatorCheckBox, QStyle.PE_IndicatorRadioButton):
+            return super().drawPrimitive(element, option, painter, widget)
+        painter.save()
+        painter.setRenderHint(QPainter.Antialiasing)
+        rect = QRectF(option.rect).adjusted(1, 1, -1, -1)
+        checked = bool(option.state & QStyle.State_On)
+        active = bool(option.state & (QStyle.State_HasFocus | QStyle.State_MouseOver))
+        stroke = ACCENT_LIGHT if active or checked else TEXT_MUTED
+        if not option.state & QStyle.State_Enabled:
+            painter.setOpacity(.5)
+        painter.setPen(QPen(QColor(stroke), 1.25))
+        painter.setBrush(QColor(BG_INPUT))
+        if element == QStyle.PE_IndicatorRadioButton:
+            painter.drawEllipse(rect)
+            if checked:
+                painter.setBrush(QColor(stroke))
+                painter.drawEllipse(rect.adjusted(3, 3, -3, -3))
+        else:
+            painter.drawRoundedRect(rect, 2.5, 2.5)
+            painter.setPen(QPen(QColor(stroke), 1.8, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+            painter.translate(rect.topLeft())
+            painter.scale(rect.width()/12, rect.height()/12)
+            if checked:
+                painter.drawLine(QPointF(2.5, 6), QPointF(5, 8.5))
+                painter.drawLine(QPointF(5, 8.5), QPointF(9.5, 3.5))
+            elif option.state & QStyle.State_NoChange:
+                painter.drawLine(QPointF(3, 6), QPointF(9, 6))
+        painter.restore()
+
+
 def apply(app):
-    """应用深色主题到 QApplication。"""
-    app.setStyle("Fusion")
+    """Apply a matching palette to native controls (arrows, check marks, icons)."""
+    app.setStyle(_TerrainStyle("Fusion"))
+    palette = app.palette()
+    for role, value in (
+        (QPalette.Window, BG_ROOT), (QPalette.WindowText, TEXT),
+        (QPalette.Base, BG_INPUT), (QPalette.AlternateBase, BG_PANEL),
+        (QPalette.Button, BG_LIGHT), (QPalette.ButtonText, TEXT),
+        (QPalette.Text, TEXT), (QPalette.PlaceholderText, TEXT_MUTED),
+        (QPalette.Highlight, ACCENT), (QPalette.HighlightedText, TEXT),
+        (QPalette.ToolTipBase, BG_CARD), (QPalette.ToolTipText, TEXT),
+    ):
+        palette.setColor(role, QColor(value))
+    app.setPalette(palette)
     app.setStyleSheet(DARK_QSS)
     matplotlib.rcParams.update({
         "figure.facecolor": BG_PANEL,
@@ -361,7 +356,8 @@ def apply(app):
         "xtick.color": TEXT_MUTED,
         "ytick.color": TEXT_MUTED,
         "text.color": TEXT,
-        "grid.color": "#242834",
-        "font.sans-serif": ["Microsoft YaHei UI", "Segoe UI", "SimHei"],
+        "grid.color": BORDER,
+        "font.sans-serif": ["Microsoft YaHei UI", "Segoe UI", "SimHei",
+                            "Noto Sans CJK SC", "Noto Sans CJK JP", "DejaVu Sans"],
         "axes.unicode_minus": False,
     })

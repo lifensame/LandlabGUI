@@ -8,7 +8,7 @@ from __future__ import annotations
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox,
                                QDoubleSpinBox, QFormLayout, QGroupBox, QHBoxLayout,
-                               QLabel, QLineEdit, QListWidget, QListWidgetItem,
+                               QLabel, QLineEdit, QListWidget, QListWidgetItem, QSizePolicy,
                                QMessageBox, QPushButton, QSpinBox, QVBoxLayout,
                                QWidget)
 
@@ -80,78 +80,17 @@ class WorkflowPanel(QWidget):
 
         root = QVBoxLayout(self)
         root.setContentsMargins(8, 8, 8, 8)
-        root.setSpacing(10)
+        root.setSpacing(8)
 
         # ---- 运行控制（精炼专业控制栏） ----
         run_row = QHBoxLayout()
         run_row.setSpacing(10)
         self.btn_run_big = QPushButton(tr("开始运行工作流 (F5)"))
-        self.btn_run_big.setMinimumHeight(38)
-        self._style_run_idle = """
-            QPushButton {
-                background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #10b981, stop:1 #059669);
-                color: #ffffff;
-                border: 1px solid #34d399;
-                border-radius: 6px;
-                font-weight: 600;
-                font-size: 13px;
-                padding: 6px 18px;
-            }
-            QPushButton:hover {
-                background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #059669, stop:1 #047857);
-                border-color: #6ee7b7;
-            }
-            QPushButton:pressed {
-                background: #065f46;
-            }
-            QPushButton:disabled {
-                background: #181d26;
-                color: #4b5563;
-                border-color: #242c38;
-            }
-        """
-        self._style_stop_idle = """
-            QPushButton {
-                background: #1f1719;
-                color: #f87171;
-                border: 1px solid #4a1d24;
-                border-radius: 6px;
-                font-weight: 600;
-                font-size: 12px;
-                padding: 6px 14px;
-            }
-            QPushButton:hover {
-                background: #33181e;
-                border-color: #f87171;
-                color: #ffffff;
-            }
-            QPushButton:disabled {
-                background: #181d26;
-                color: #4b5563;
-                border-color: #242c38;
-            }
-        """
-        self._style_stop_active = """
-            QPushButton {
-                background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #ef4444, stop:1 #dc2626);
-                color: #ffffff;
-                border: 1px solid #f87171;
-                border-radius: 6px;
-                font-weight: 600;
-                font-size: 12px;
-                padding: 6px 14px;
-            }
-            QPushButton:hover {
-                background: #dc2626;
-            }
-            QPushButton:pressed {
-                background: #b91c1c;
-            }
-        """
-        self.btn_run_big.setStyleSheet(self._style_run_idle)
+        self.btn_run_big.setObjectName("runWorkflow")
+        self.btn_run_big.setMinimumHeight(34)
         self.btn_stop_big = QPushButton(tr("停止"))
-        self.btn_stop_big.setMinimumHeight(38)
-        self.btn_stop_big.setStyleSheet(self._style_stop_idle)
+        self.btn_stop_big.setMinimumHeight(34)
+        self.btn_stop_big.setObjectName("stopWorkflow")
         self.btn_stop_big.setEnabled(False)
         run_row.addWidget(self.btn_run_big, stretch=3)
         run_row.addWidget(self.btn_stop_big, stretch=1)
@@ -171,22 +110,29 @@ class WorkflowPanel(QWidget):
         h_top.setSpacing(10)
         gb_g = QGroupBox(tr("网格来源"))
         fg = QVBoxLayout(gb_g)
-        fg.setSpacing(8)
-        self.rebuild_check = QCheckBox(tr("运行时按下方配置重建网格"))
+        fg.setSpacing(6)
+        self.rebuild_check = QCheckBox(tr("每次运行重建网格"))
         self.rebuild_check.setToolTip(tr("勾选后每次运行都会新建网格（预设场景用）；\n"
                                       "不勾选则沿用当前网格，可反复运行累积演化。"))
         self.rebuild_check.setEnabled(False)
         fg.addWidget(self.rebuild_check)
-        self.grid_desc = QLabel(tr("（尚未配置网格 —— 请 菜单[网格]->新建网格 或载入预设）"))
+        self.grid_desc = QLabel(tr("新建网格或选择场景预设"))
         self.grid_desc.setWordWrap(True)
-        self.grid_desc.setStyleSheet("color: #60a5fa; background: #162030; border: 1px solid #1e293b; border-radius: 6px; padding: 6px 10px; font-size: 11px;")
+        self.grid_desc.setObjectName("gridDescription")
+        self.grid_desc.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         fg.addWidget(self.grid_desc)
         fg.addStretch(1)
+        fg.addWidget(QLabel(tr("循环时长")))
+        self.duration_label = QLabel()
+        self.duration_label.setObjectName("duration")
+        self.duration_label.setAccessibleName(tr("循环时长"))
+        self.duration_label.setWordWrap(True)
+        fg.addWidget(self.duration_label)
         h_top.addWidget(gb_g, stretch=1)
 
         gb_t = QGroupBox(tr("时间循环"))
         ft = QFormLayout(gb_t)
-        ft.setVerticalSpacing(8)
+        ft.setVerticalSpacing(5)
         self.dt = QDoubleSpinBox()
         self.dt.setDecimals(3)
         self.dt.setRange(0.001, 1e9)
@@ -199,12 +145,18 @@ class WorkflowPanel(QWidget):
         self.refresh_every = QSpinBox()
         self.refresh_every.setRange(1, 100000)
         self.refresh_every.setValue(10)
-        ft.addRow(tr("画面刷新间隔(步)"), self.refresh_every)
+        ft.addRow(tr("刷新间隔(步)"), self.refresh_every)
         self.history_every = QSpinBox()
         self.history_every.setRange(1, 100000)
         self.history_every.setValue(5)
         self.history_every.setToolTip(tr("每隔多少步记录一次平均/最大高程（演化历史图与实验报告用）"))
-        ft.addRow(tr("历史记录间隔(步)"), self.history_every)
+        ft.addRow(tr("记录间隔(步)"), self.history_every)
+        for field in (self.dt, self.n_steps, self.refresh_every, self.history_every):
+            field.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
+            field.setMinimumWidth(100)
+        self.dt.valueChanged.connect(self._show_duration)
+        self.n_steps.valueChanged.connect(self._show_duration)
+        self._show_duration()
         h_top.addWidget(gb_t, stretch=1)
         root.addLayout(h_top)
 
@@ -212,8 +164,9 @@ class WorkflowPanel(QWidget):
         gb_o = QGroupBox(tr("运行后导出（可选）"))
         fo = QFormLayout(gb_o)
         fo.setVerticalSpacing(8)
-        self.do_export = QCheckBox(tr("模拟结束后自动导出"))
-        fo.addRow(self.do_export)
+        self.do_export = QCheckBox(tr("模拟完成后导出文件"))
+        self.do_export.toggled.connect(gb_o.setVisible)
+        gb_o.hide()
         self.out_dir = QLineEdit("gui_results")
         fo.addRow(tr("输出目录"), self.out_dir)
         self.fmt_ascii = QCheckBox("ASCII(.asc)")
@@ -225,26 +178,29 @@ class WorkflowPanel(QWidget):
         hfmt = QHBoxLayout()
         for w in (self.fmt_ascii, self.fmt_netcdf, self.fmt_vtk, self.fmt_obj):
             hfmt.addWidget(w)
-        fo.addRow(tr("DEM格式"), hfmt)
+        fo.addRow(hfmt)
         self.river_area = QDoubleSpinBox()
         self.river_area.setDecimals(1)
         self.river_area.setRange(0, 1e12)
         self.river_area.setValue(1e5)
         fo.addRow(tr("河网汇水阈值(m²)"), self.river_area)
-        root.addWidget(gb_o)
 
         # ---- 步骤列表 ----
-        gb_s = QGroupBox(tr("处理步骤（自上而下，每个时间步按顺序执行）"))
+        gb_s = QGroupBox(tr("运行步骤"))
+        gb_s.setToolTip(tr("处理步骤（自上而下，每个时间步按顺序执行）"))
         vs = QVBoxLayout(gb_s)
         vs.setSpacing(8)
         self.step_list = QListWidget()
-        self.step_list.itemDoubleClicked.connect(self._edit_step)
+        self.step_list.setMinimumHeight(105)
+        self.step_list.setAccessibleName(tr("运行步骤"))
+        self.step_list.itemActivated.connect(self._edit_step)
         vs.addWidget(self.step_list)
         btns = QHBoxLayout()
         btns.setSpacing(8)
 
-        b_edit = QPushButton(tr("编辑参数"))
-        b_edit.setStyleSheet("font-weight: 600; color: #58a6ff; border-color: #1e3a8a;")
+        b_edit = QPushButton(tr("编辑步骤"))
+        b_edit.setToolTip(tr("编辑参数"))
+        b_edit.setObjectName("editStep")
         b_edit.clicked.connect(self._edit_step)
 
         b_up = QPushButton(tr("上移"))
@@ -254,11 +210,10 @@ class WorkflowPanel(QWidget):
         b_down.clicked.connect(lambda: self._move(1))
 
         b_del = QPushButton(tr("删除"))
-        b_del.setStyleSheet("color: #f87171; border-color: #4a1d24;")
+        b_del.setObjectName("deleteStep")
         b_del.clicked.connect(self._delete_step)
 
         b_clear = QPushButton(tr("清空全部"))
-        b_clear.setStyleSheet("color: #94a3b8; border-color: #2e3646;")
         b_clear.clicked.connect(self._clear_steps)
 
         btns.addWidget(b_edit)
@@ -270,19 +225,22 @@ class WorkflowPanel(QWidget):
         vs.addLayout(btns)
 
         hint = QLabel(tr("提示：双击步骤可编辑参数；在左侧双击组件或插件即可添加到工作流"))
-        hint.setStyleSheet("color: #64748b; font-size: 11px;")
+        hint.setObjectName("workflowTip")
         hint.setWordWrap(True)
         vs.addWidget(hint)
         root.addWidget(gb_s, stretch=1)
+        root.addWidget(self.do_export)
+        root.addWidget(gb_o)
+
+    def _show_duration(self):
+        years = self.dt.value() * self.n_steps.value()
+        value = f"{years:,.3f}".rstrip("0").rstrip(".") if years < 1e9 else f"{years:.5g}"
+        self.duration_label.setText(tr("{0} 年").format(value))
 
     def set_running(self, running: bool):
         """同步顶部大按钮的可用态（主窗口 _set_running 调用）。"""
         self.btn_run_big.setEnabled(not running)
         self.btn_stop_big.setEnabled(running)
-        if running:
-            self.btn_stop_big.setStyleSheet(self._style_stop_active)
-        else:
-            self.btn_stop_big.setStyleSheet(self._style_stop_idle)
 
     # ------------------------------------------------ 网格配置
     def set_grid_config(self, grid_cfg: dict, terrain_cfg: dict | None, boundary: str | None,

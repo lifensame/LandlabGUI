@@ -10,11 +10,12 @@ import os
 import traceback
 
 import numpy as np
-from PySide6.QtCore import QProcess, QSettings, Qt, QThread, QTimer, QUrl
-from PySide6.QtGui import QAction, QDesktopServices, QGuiApplication, QKeySequence
+from PySide6.QtCore import QProcess, QSettings, QSize, Qt, QThread, QTimer, QUrl
+from PySide6.QtGui import QAction, QDesktopServices, QGuiApplication, QKeySequence, QShortcut
 from PySide6.QtWidgets import (QDockWidget, QFileDialog, QFrame, QLabel, QLineEdit,
-                               QListWidget, QListWidgetItem, QMainWindow, QMenu,
-                               QMessageBox, QProgressBar, QScrollArea, QSplitter,
+                               QListWidget, QListWidgetItem, QMainWindow,
+                               QMessageBox, QProgressBar, QScrollArea, QSizePolicy,
+                               QSplitter, QStackedWidget, QToolBar,
                                QTabWidget, QTreeWidget, QTreeWidgetItem,
                                QVBoxLayout, QWidget)
 
@@ -30,6 +31,7 @@ from .export_dialog import ExportDialog
 from .grid_dialog import GridDialog
 from .history_panel import HistoryPanel
 from .workflow_panel import WorkflowPanel
+from .terrain_design import TerrainStart, terrain_icon
 from ..core.i18n import tr, tr_cat
 
 APP_ROOT = _app_root()
@@ -46,6 +48,7 @@ class MainWindow(QMainWindow):
         from ..core import i18n
         i18n.set_lang(str(self.settings.value("lang", "zh") or "zh"))
         self.setWindowTitle(tr("Landlab 地貌模拟工作台"))
+        self.setWindowIcon(terrain_icon("ridge"))
         self.resize(1500, 900)
 
         # ---- 核心对象 ----
@@ -101,7 +104,7 @@ class MainWindow(QMainWindow):
             QTimer.singleShot(0, self, self.open_classroom_lab)
 
         # 启动 3 秒后静默检查更新（仅在存在新版本时友好提醒）
-        QTimer.singleShot(3000, lambda: self.check_for_updates(interactive=False))
+        QTimer.singleShot(3000, self, self._check_on_startup)
         self._fit_window_to_screen()
         if not self.registry.components_ready:
             self._start_component_scan()
@@ -118,7 +121,7 @@ class MainWindow(QMainWindow):
 
     # ================================================== 左侧面板（三标签）
     def _build_left_panel(self):
-        tabs = QTabWidget()
+        self.library_tabs = tabs = QTabWidget()
         tabs.setDocumentMode(True)
 
         # -- 组件库 --
@@ -127,11 +130,19 @@ class MainWindow(QMainWindow):
         v1.setContentsMargins(4, 4, 4, 4)
         self.search = QLineEdit()
         self.search.setPlaceholderText(tr("搜索组件、插件或算法..."))
+        self.search.setAccessibleName(tr("搜索组件"))
+        self.search.setClearButtonEnabled(True)
+        self.search.setToolTip(tr("输入组件名，按下方向键选择，回车添加") + "  ·  Ctrl+K")
         self.search.textChanged.connect(self._filter_tree)
+        QShortcut(QKeySequence(Qt.Key_Down), self.search, self._select_first_match,
+                  context=Qt.WidgetShortcut)
         v1.addWidget(self.search)
         self.tree = QTreeWidget()
         self.tree.setHeaderLabel(tr("组件库（双击添加到工作流）"))
-        self.tree.itemDoubleClicked.connect(self._on_tree_double)
+        self.tree.setAccessibleName(tr("组件库"))
+        self.tree.setUniformRowHeights(True)
+        self.tree.setIndentation(13)
+        self.tree.itemActivated.connect(self._on_tree_double)
         v1.addWidget(self.tree)
         tabs.addTab(w1, tr("组件库"))
         self._fill_tree("")
@@ -144,7 +155,8 @@ class MainWindow(QMainWindow):
         tip.setWordWrap(True)
         v2.addWidget(tip)
         self.preset_list = QListWidget()
-        self.preset_list.itemDoubleClicked.connect(self._load_preset)
+        self.preset_list.setAccessibleName(tr("场景预设"))
+        self.preset_list.itemActivated.connect(self._load_preset)
         v2.addWidget(self.preset_list)
         tabs.addTab(w2, tr("场景预设"))
         self._load_preset_files()
@@ -155,7 +167,7 @@ class MainWindow(QMainWindow):
         dock = QDockWidget(tr("组件与预设"), self)
         dock.setObjectName("components_dock")
         dock.setWidget(tabs)
-        dock.setFeatures(QDockWidget.DockWidgetMovable)
+        dock.setFeatures(QDockWidget.DockWidgetMovable | QDockWidget.DockWidgetClosable)
         dock.setMinimumWidth(200)
         self.components_dock = dock
         self.addDockWidget(Qt.LeftDockWidgetArea, dock)
@@ -173,6 +185,9 @@ class MainWindow(QMainWindow):
             if not entries:
                 continue
             cat_item = QTreeWidgetItem([f"{tr_cat(cat)} ({len(entries)})"])
+            font = cat_item.font(0)
+            font.setBold(True)
+            cat_item.setFont(0, font)
             for e in entries:
                 prefix = f"[{tr('插件')}] " if e.kind == "plugin" else ""
                 it = QTreeWidgetItem([prefix + i18n.display_name(e.name)])
@@ -187,6 +202,13 @@ class MainWindow(QMainWindow):
 
     def _filter_tree(self, text):
         self._fill_tree(text)
+
+    def _select_first_match(self):
+        if self.tree.topLevelItemCount():
+            group = self.tree.topLevelItem(0)
+            group.setExpanded(True)
+            self.tree.setCurrentItem(group.child(0))
+            self.tree.setFocus()
 
     def _load_preset_files(self):
         self.presets = {}
@@ -208,25 +230,43 @@ class MainWindow(QMainWindow):
 
     # ================================================== 布局/动作
     def _build_layout(self):
-        center_tabs = QTabWidget()
-        center_tabs.addTab(self.workflow_panel, tr("工作流"))
-        center_tabs.addTab(self.editor, tr("代码编辑器"))
+        # Let small screens scroll instead of compressing controls until values disappear.
+        self.center_tabs = QTabWidget()
+        self.workflow_scroll = QScrollArea()
+        self.workflow_scroll.setWidgetResizable(True)
+        self.workflow_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self.workflow_scroll.setWidget(self.workflow_panel)
+        self.center_tabs.addTab(self.workflow_scroll, tr("工作流"))
+        self.center_tabs.addTab(self.editor, tr("代码编辑器"))
+        self.center_tabs.setMinimumSize(180, 140)
 
+        self.plot_stack = QStackedWidget()
+        self.start_surface = TerrainStart(lambda: self._show_library(1), self.new_grid,
+                                          self._show_plots)
+        self.plot_stack.addWidget(self.start_surface)
+        self.plot_stack.addWidget(self.canvas)
+        self.plot_stack.setMinimumSize(185, 160)
+        self.canvas.setMinimumSize(180, 160)
+        if hasattr(self.canvas, "view_ready"):
+            self.canvas.view_ready.connect(self._show_plots)
         splitter = QSplitter(Qt.Horizontal)
-        splitter.addWidget(center_tabs)
-        splitter.addWidget(self.canvas)
-        splitter.setSizes([680, 720])
-        # 小屏幕要能把窗口收进屏幕；最小尺寸跟提示脱钩，避免 1155×850 的下限。
-        self.workflow_panel.setMinimumSize(280, 160)
-        self.canvas.setMinimumSize(220, 160)
+        splitter.setChildrenCollapsible(False)
+        splitter.setHandleWidth(6)
+        splitter.addWidget(self.center_tabs)
+        splitter.addWidget(self.plot_stack)
+        splitter.setSizes([640, 710])
         self.setCentralWidget(splitter)
 
         dock = QDockWidget(tr("控制台"), self)
         dock.setObjectName("console_dock")
         dock.setWidget(self.console)
-        dock.setFeatures(QDockWidget.DockWidgetMovable | QDockWidget.DockWidgetFloatable)
+        dock.setFeatures(QDockWidget.DockWidgetMovable | QDockWidget.DockWidgetFloatable
+                         | QDockWidget.DockWidgetClosable)
         self.addDockWidget(Qt.BottomDockWidgetArea, dock)
-        dock.setMinimumHeight(120)
+        dock.setMinimumHeight(104)
+        self.console_dock = dock
+        self._focus_hidden = []
+        self._focus_top = None
 
     def _build_actions(self):
         # ---- 网格菜单 ----
@@ -255,6 +295,8 @@ class MainWindow(QMainWindow):
         act_open.triggered.connect(self.open_workflow)
         act_save = QAction(tr("保存工作流..."), self)
         act_save.triggered.connect(self.save_workflow)
+        act_open.setShortcut(QKeySequence.StandardKey.Open)
+        act_save.setShortcut(QKeySequence.StandardKey.Save)
         m_file.addAction(act_open)
         m_file.addAction(act_save)
         self.m_recent = m_file.addMenu(tr("最近打开"))
@@ -300,6 +342,29 @@ class MainWindow(QMainWindow):
         m_plug.addAction(act_reload)
         m_plug.addAction(act_dir)
 
+        # ---- View and keyboard navigation ----
+        menu = self.menuBar().addMenu(tr("视图(&V)"))
+        self.act_focus = menu.addAction(tr("专注画布"))
+        self.act_focus.setCheckable(True)
+        self.act_focus.setShortcut(QKeySequence("F11"))
+        self.act_focus.setToolTip(tr("展开画布，暂时收起工作流和停靠面板；再按 F11 恢复"))
+        self.act_focus.toggled.connect(self._focus_plots)
+        menu.addSeparator()
+        self.act_search = menu.addAction(tr("搜索组件"))
+        self.act_search.setShortcut(QKeySequence("Ctrl+K"))
+        self.act_search.triggered.connect(lambda: self._show_library(0))
+        self.library_actions = []
+        for index in range(self.library_tabs.count()):
+            action = menu.addAction(self.library_tabs.tabText(index))
+            action.setShortcut(QKeySequence(f"Ctrl+{index + 1}"))
+            action.triggered.connect(lambda checked=False, i=index: self._show_library(i))
+            self.library_actions.append(action)
+        menu.addSeparator()
+        menu.addAction(self.components_dock.toggleViewAction())
+        console = self.console_dock.toggleViewAction()
+        console.setShortcut(QKeySequence("Ctrl+L"))
+        menu.addAction(console)
+
         # ---- 帮助菜单 ----
         m_help = self.menuBar().addMenu(tr("帮助(&H)"))
         act_lab = QAction(tr("课堂实验"), self)
@@ -322,8 +387,10 @@ class MainWindow(QMainWindow):
             self, tr("关于"),
             f"<b>Landlab Geomorphology Workbench</b> v{__version__}<br>" + tr("Landlab 地貌模拟工作台") +
             "<br>" + tr("主要给上课的学生和大学老师：帮助菜单里的课堂实验是一节河流下切课。") +
-            "<br><br>87 components · plugins · parameter sweep · reports<br>"
-            "PySide6 · Landlab 2.x<br><br>"
+            "<br><br>" + (tr("组件库: {0} 个 landlab 组件, {1} 个自定义插件").format(
+                len(self.registry.schemas), len(self.registry.plugins))
+                if self.registry.components_ready else tr("正在读取组件库...")) +
+            "<br>PySide6 · Landlab 2.x<br><br>"
             "<a href='https://github.com/lifensame/LandlabGUI'>https://github.com/lifensame/LandlabGUI</a>"))
         m_help.addAction(act_about)
 
@@ -339,83 +406,47 @@ class MainWindow(QMainWindow):
             m_lang.addAction(a)
         self._sync_lang_actions()
 
-        # ---- 底部现代状态栏 ----
-        sb = self.statusBar()
-        sb.setStyleSheet("""
-            QStatusBar {
-                background: #0b0e14;
-                color: #8b949e;
-                border-top: 1px solid #232834;
-                font-size: 11px;
-                padding: 2px 8px;
-            }
-            QStatusBar::item {
-                border: none;
-            }
-        """)
-        self.status_label = QLabel(" " + tr("就绪").strip() + " | [F5] " + tr("运行工作流"))
-        self.status_label.setStyleSheet("color: #8b949e; font-weight: 500;")
-        sb.addWidget(self.status_label, 1)
+        bar = QToolBar(tr("工作台工具栏"), self)
+        bar.setObjectName("terrainToolbar")
+        bar.setMovable(False)
+        bar.setIconSize(QSize(18, 18))
+        bar.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
+        self.addToolBar(bar)
+        menu.addAction(bar.toggleViewAction())
+        mark = QLabel()
+        mark.setPixmap(self.windowIcon().pixmap(26, 26))
+        bar.addWidget(mark)
+        title = QLabel("Landlab")
+        title.setObjectName("workbenchName")
+        bar.addWidget(title)
+        bar.addSeparator()
+        for action, symbol, label in [
+            (act_new, "grid", tr("新建网格")),
+            (act_dem, "globe", tr("在线地形")),
+            (self.library_actions[1], "presets", tr("场景预设")),
+            (self.library_actions[2], "history", tr("运行历史")),
+            (act_lab, "lab", tr("课堂实验")),
+            (console, "terminal", tr("控制台")),
+            (self.act_focus, "focus", tr("专注画布")),
+        ]:
+            action.setIcon(terrain_icon(symbol))
+            action.setIconText(label)
+            bar.addAction(action)
 
+        sb = self.statusBar()
+        self.status_label = QLabel(tr("就绪").strip() + "   /   F5  " + tr("运行工作流"))
+        self.status_label.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        sb.addWidget(self.status_label, 1)
         self.progress = QProgressBar()
-        self.progress.setMaximumWidth(240)
-        self.progress.setStyleSheet("""
-            QProgressBar {
-                background: #131720;
-                border: 1px solid #28303f;
-                border-radius: 4px;
-                height: 12px;
-                text-align: center;
-                color: #f0f6fc;
-                font-size: 10px;
-            }
-            QProgressBar::chunk {
-                background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #059669, stop:1 #10b981);
-                border-radius: 3px;
-            }
-        """)
+        self.progress.setMaximumWidth(190)
         self.progress.hide()
         sb.addPermanentWidget(self.progress)
-
         self.pill_grid = QLabel(tr("网格: 未初始化"))
-        self.pill_grid.setStyleSheet("""
-            QLabel {
-                background: #171d27;
-                color: #58a6ff;
-                border: 1px solid #263040;
-                border-radius: 4px;
-                padding: 2px 8px;
-                font-size: 11px;
-                font-weight: 500;
-            }
-        """)
         self.pill_steps = QLabel(tr("步骤: 0 步"))
-        self.pill_steps.setStyleSheet("""
-            QLabel {
-                background: #14221c;
-                color: #34d399;
-                border: 1px solid #1e3a2b;
-                border-radius: 4px;
-                padding: 2px 8px;
-                font-size: 11px;
-                font-weight: 500;
-            }
-        """)
         self.pill_frames = QLabel(tr("动画帧: 0"))
-        self.pill_frames.setStyleSheet("""
-            QLabel {
-                background: #1a1e27;
-                color: #94a3b8;
-                border: 1px solid #282f3d;
-                border-radius: 4px;
-                padding: 2px 8px;
-                font-size: 11px;
-                font-weight: 500;
-            }
-        """)
-        sb.addPermanentWidget(self.pill_grid)
-        sb.addPermanentWidget(self.pill_steps)
-        sb.addPermanentWidget(self.pill_frames)
+        for label in (self.pill_grid, self.pill_steps, self.pill_frames):
+            label.setProperty("metric", True)
+            sb.addPermanentWidget(label)
 
         # 快照节流：模拟高频快照信号合并到 ≥300ms 一次绘制，
         # 防止刷新淹没主线程（界面卡顿根源）
@@ -424,6 +455,40 @@ class MainWindow(QMainWindow):
         self._refresh_timer.setSingleShot(True)
         self._refresh_timer.setInterval(300)
         self._refresh_timer.timeout.connect(self._do_canvas_refresh)
+
+    def _show_library(self, index):
+        self.act_focus.setChecked(False)
+        self.components_dock.show()
+        self.components_dock.raise_()
+        self.library_tabs.setCurrentIndex(index)
+        if index == 0:
+            self.search.setFocus()
+            self.search.selectAll()
+        elif index == 1:
+            self.preset_list.setFocus()
+        else:
+            self.history_panel.listw.setFocus()
+
+    def _show_plots(self):
+        self.plot_stack.setCurrentWidget(self.canvas)
+
+    def _focus_plots(self, enabled):
+        # Remember hidden panels separately: do not reopen anything the user closed.
+        if enabled:
+            self._focus_hidden = [widget for widget in (self.center_tabs, self.components_dock,
+                                  self.console_dock, self.lab_dock)
+                                  if widget is not None and not widget.isHidden()]
+            self._focus_top = next((dock for dock in (self.lab_dock, self.components_dock)
+                                    if dock is not None and not dock.visibleRegion().isEmpty()), None)
+            for widget in self._focus_hidden:
+                widget.hide()
+            self.plot_stack.setFocus()
+        else:
+            for widget in self._focus_hidden:
+                widget.show()
+            self._focus_hidden.clear()
+            if self._focus_top is not None:
+                self._focus_top.raise_()
 
     # ================================================== 设置记忆
     def _restore_settings(self):
@@ -434,6 +499,7 @@ class MainWindow(QMainWindow):
         if state is not None and self.settings.value("winstate_ver", 0, int) == 4:
             self.restoreState(state)
         else:
+            self.resizeDocks([self.console_dock], [134], Qt.Vertical)
             self.settings.setValue("winstate_ver", 4)
         rf = self.settings.value("recent_files", []) or []
         if isinstance(rf, str):          # QSettings 单条目时可能返回纯字符串
@@ -467,6 +533,7 @@ class MainWindow(QMainWindow):
             ev.ignore()
             self.log(tr("后台任务尚未结束，请稍后再关闭窗口。"))
             return
+        self.act_focus.setChecked(False)
         self.settings.setValue("geometry", self.saveGeometry())
         self.settings.setValue("windowState", self.saveState())
         self.settings.setValue("winstate_ver", 4)
@@ -1047,6 +1114,7 @@ class MainWindow(QMainWindow):
         """
         if getattr(self, "_closing", False):
             return
+        self.act_focus.setChecked(False)
         first = self.lab_panel is None
         if first:
             from .classroom_lab import ClassroomLabPanel
@@ -1064,7 +1132,8 @@ class MainWindow(QMainWindow):
             self.addDockWidget(Qt.LeftDockWidgetArea, self.lab_dock)
             components = getattr(self, "components_dock", None)
             if components is not None:
-                self.splitDockWidget(self.lab_dock, components, Qt.Vertical)
+                # One full-height tab at a time: both the lesson and component search stay usable.
+                self.tabifyDockWidget(components, self.lab_dock)
         self.lab_dock.setFloating(False)
         self._fit_window_to_screen()
         self.lab_dock.show()
@@ -1139,6 +1208,10 @@ class MainWindow(QMainWindow):
         from .wizard import WelcomeWizard
         WelcomeWizard(self).exec()
 
+    def _check_on_startup(self):
+        if not self._closing:
+            self.check_for_updates(interactive=False)
+
     def check_for_updates(self, interactive: bool = True):
         """在线检查 GitHub 是否有新版本（异步子线程，零阻塞）。"""
         from ..core.version import __version__
@@ -1192,6 +1265,7 @@ class MainWindow(QMainWindow):
         if r == QMessageBox.Yes:
             import sys as _sys
             from ..core.i18n import restart_command
+            self.act_focus.setChecked(False)
             self.settings.setValue("geometry", self.saveGeometry())
             self.settings.setValue("windowState", self.saveState())
             self.settings.setValue("winstate_ver", 4)
@@ -1211,12 +1285,13 @@ class MainWindow(QMainWindow):
     def _update_status_pills(self):
         if hasattr(self, "pill_grid") and hasattr(self, "ws"):
             if self.ws.has_grid:
+                if self.plot_stack.currentWidget() is self.start_surface:
+                    self._show_plots()
                 shape = getattr(self.ws.grid, "shape", None)
-                n = self.ws.grid.number_of_nodes
-                if shape and len(shape) == 2:
-                    self.pill_grid.setText(f"网格: {shape[0]}×{shape[1]} ({n:,} 节点)")
-                else:
-                    self.pill_grid.setText(f"网格: {self.ws.grid_info.get('type', '非规则')} ({n:,} 节点)")
+                kind = (f"{shape[0]}×{shape[1]}" if shape and len(shape) == 2
+                        else self.ws.grid_info.get("type", tr("非规则")))
+                self.pill_grid.setText(tr("网格: {0} ({1:,} 节点)").format(
+                    kind, self.ws.grid.number_of_nodes))
             else:
                 self.pill_grid.setText(tr("网格: 未初始化"))
         if hasattr(self, "pill_steps") and hasattr(self, "workflow_panel"):

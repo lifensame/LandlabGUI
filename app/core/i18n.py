@@ -29,6 +29,33 @@ def is_zh() -> bool:
 # ============================================================ 界面文字表
 # 键 = 中文原文；en = 英文显示。翻译缺失时回退中文原文。
 _STR_EN = {
+    # ---- 地形工作台 ----
+    "地形起点": "Terrain start",
+    "从一片地形开始": "Start with terrain",
+    "显示画布": "Show plots",
+    "选择预设": "Choose preset",
+    "选择场景预设并按 F5 运行，或用自己的高程数据创建网格。":
+        "Choose a preset and press F5 to run it, or create a grid from your elevation data.",
+    "新建网格": "New grid",
+    "在线地形": "Online DEM",
+    "视图(&V)": "&View",
+    "专注画布": "Focus plots",
+    "展开画布，暂时收起工作流和停靠面板；再按 F11 恢复":
+        "Hide the workflow and docks for a larger plot. Press F11 again to restore them.",
+    "工作台工具栏": "Workbench toolbar",
+    "搜索组件": "Find components",
+    "输入组件名，按下方向键选择，回车添加": "Type a name, press Down to select, Enter to add",
+    "网格: {0} ({1:,} 节点)": "Grid: {0} ({1:,} nodes)",
+    "非规则": "Irregular",
+    "模拟完成后导出文件": "Export files after the run",
+    "运行步骤": "Simulation steps",
+    "新建网格或选择场景预设": "Create a grid or choose a preset",
+    "循环时长": "Loop duration",
+    "{0} 年": "{0} yr",
+    "每次运行重建网格": "Rebuild grid on run",
+    "刷新间隔(步)": "Preview (steps)",
+    "记录间隔(步)": "History (steps)",
+    "编辑步骤": "Edit step",
     # ---- 通用 ----
     "确定": "OK", "取消": "Cancel", "关闭": "Close", "保存": "Save", "打开": "Open",
     "删除": "Delete", "清空": "Clear", "上移": "Move Up", "下移": "Move Down",
@@ -99,7 +126,7 @@ _STR_EN = {
     "🤖 AI 参数助手...": "AI Assistant...",
     "生成工作流": "Generate Workflow",
     "下载并建网格": "Download & Build Grid",
-    "组件与预设": "Components & Presets",
+    "组件与预设": "Components and Presets",
     "控制台": "Console",
     "工作流": "Workflow",
     "代码编辑器": "Code Editor",
