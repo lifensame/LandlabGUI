@@ -16,7 +16,7 @@ RELEASE_PAGE_URL = f"https://github.com/{GITHUB_REPO}/releases/latest"
 
 def check_for_updates(current_version: str = __version__,
                       proxy: str | None = None,
-                      timeout: int = 15) -> dict:
+                      timeout: int | tuple[float, float] = 15) -> dict:
     """
     检查是否有新版本发布。
     返回结构:

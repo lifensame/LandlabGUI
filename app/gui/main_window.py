@@ -10,7 +10,7 @@ import os
 import traceback
 
 import numpy as np
-from PySide6.QtCore import QProcess, QSettings, QSize, Qt, QThread, QTimer, QUrl
+from PySide6.QtCore import QProcess, QSettings, QSize, Qt, QThread, QTimer, QUrl, Slot
 from PySide6.QtGui import QAction, QDesktopServices, QGuiApplication, QKeySequence, QShortcut
 from PySide6.QtWidgets import (QDockWidget, QFileDialog, QFrame, QLabel, QLineEdit,
                                QListWidget, QListWidgetItem, QMainWindow,
@@ -65,6 +65,9 @@ class MainWindow(QMainWindow):
         self._frame_bytes = 0             # 帧内存占用（float32 字节数）
         self.recent_files: list[str] = []
         self._closing = False
+        self._update_worker = None
+        self._update_interactive = False
+        self._close_after_update = False
         self.lab_dock = None
         self.lab_panel = None
 
@@ -513,7 +516,7 @@ class MainWindow(QMainWindow):
         if scan is not None and scan.isRunning():
             scan.wait(5000)
         workers = [self.worker, self.func_worker, self.anim_worker,
-                   getattr(self, "sweep_worker", None)]
+                   getattr(self, "sweep_worker", None), self.editor.worker]
         if any(w is not None and w.isRunning() for w in workers):
             r = QMessageBox.question(self, tr("正在运行"), tr("有任务仍在后台运行，确定退出？"),
                                      QMessageBox.Yes | QMessageBox.No)
@@ -532,6 +535,12 @@ class MainWindow(QMainWindow):
             self._closing = False
             ev.ignore()
             self.log(tr("后台任务尚未结束，请稍后再关闭窗口。"))
+            return
+        if self._update_worker is not None and self._update_worker.isRunning():
+            # The read-only network check has a short timeout. Let it finish
+            # asynchronously so we don't destroy a running QThread on close.
+            self._close_after_update = True
+            ev.ignore()
             return
         self.act_focus.setChecked(False)
         self.settings.setValue("geometry", self.saveGeometry())
@@ -1213,34 +1222,54 @@ class MainWindow(QMainWindow):
             self.check_for_updates(interactive=False)
 
     def check_for_updates(self, interactive: bool = True):
-        """在线检查 GitHub 是否有新版本（异步子线程，零阻塞）。"""
-        from ..core.version import __version__
-        from ..core.updater import check_for_updates as _do_check
-        from .update_dialog import UpdateDialog
-
-        proxy = self.settings.value("ai_proxy", "") or None
+        """Reuse an in-flight check, and deliver its results only on the UI thread."""
+        if self._closing:
+            return
         if interactive:
             self.statusBar().showMessage(tr("正在检查更新..."), 5000)
+        if self._update_worker is not None:
+            self._update_interactive = self._update_interactive or interactive
+            return
 
-        worker = FuncWorker(_do_check, __version__, proxy=proxy)
+        from ..core.version import __version__
+        from ..core.updater import check_for_updates as _do_check
+
+        proxy = self.settings.value("ai_proxy", "") or None
+        self._update_interactive = interactive
+        worker = FuncWorker(_do_check, __version__, proxy=proxy, timeout=(3, 4), parent=self)
         self._update_worker = worker
-
-        def _on_result(info):
-            if interactive:
-                UpdateDialog(info, self).exec()
-            elif info.get("has_update"):
-                UpdateDialog(info, self).exec()
-
-        def _on_done(ok, msg):
-            if not ok and interactive:
-                QMessageBox.warning(
-                    self, tr("检查更新"),
-                    tr("无法获取更新信息，请检查网络连接或代理设置。\n错误: ") + str(msg)
-                )
-
-        worker.sig_result.connect(_on_result)
-        worker.sig_done.connect(_on_done)
+        worker.sig_result.connect(self._show_update_result)
+        worker.sig_done.connect(self._on_update_done)
+        worker.finished.connect(self._finish_update_check)
         worker.start()
+
+    @Slot(object)
+    def _show_update_result(self, info):
+        if self._closing or not (self._update_interactive or info.get("has_update")):
+            return
+        from .update_dialog import UpdateDialog
+
+        dialog = UpdateDialog(info, self)
+        dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        dialog.open()
+
+    @Slot(bool, str)
+    def _on_update_done(self, ok, message):
+        if not ok and self._update_interactive and not self._closing:
+            QMessageBox.warning(
+                self, tr("检查更新"),
+                tr("无法获取更新信息，请检查网络连接或代理设置。\n错误: ") + str(message)
+            )
+
+    @Slot()
+    def _finish_update_check(self):
+        worker, self._update_worker = self._update_worker, None
+        if worker is not None:
+            worker.wait()
+            worker.deleteLater()
+        if self._close_after_update:
+            self._close_after_update = False
+            self.close()
 
     # ================================================== 语言切换
     def _sync_lang_actions(self):
