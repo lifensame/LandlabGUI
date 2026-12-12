@@ -8,8 +8,6 @@ from copy import deepcopy
 import datetime
 
 import numpy as np
-import matplotlib
-matplotlib.use("QtAgg")
 from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg
 from matplotlib.figure import Figure
 
