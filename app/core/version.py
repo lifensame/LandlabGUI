@@ -5,7 +5,7 @@
 from __future__ import annotations
 import re
 
-__version__ = "2.2.1"
+__version__ = "3.0.0"
 
 
 def parse_version(v_str: str) -> tuple[int, ...]:

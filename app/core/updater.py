@@ -28,7 +28,7 @@ def check_for_updates(current_version: str = __version__,
         "release_notes": str,       # 更新日志 (Markdown)
         "published_at": str,        # ISO时间字符串
         "html_url": str,            # 网页查看地址
-        "download_url": str | None, # win64 zip 直链
+        "download_url": str | None, # Windows x64 安装包 / 便携包直链或发布页
         "asset_name": str | None,
         "asset_size": int | None,   # 字节
     }
@@ -63,26 +63,17 @@ def check_for_updates(current_version: str = __version__,
     published_at = data.get("published_at", "")
     html_url = data.get("html_url") or RELEASE_PAGE_URL
 
-    download_url = None
-    asset_name = None
-    asset_size = None
-
-    assets = data.get("assets", [])
-    for a in assets:
-        name = a.get("name", "")
-        if "win" in name.lower() and name.endswith(".zip"):
-            download_url = a.get("browser_download_url")
-            asset_name = name
-            asset_size = a.get("size")
-            break
-
-    if not download_url and assets:
-        download_url = assets[0].get("browser_download_url")
-        asset_name = assets[0].get("name")
-        asset_size = assets[0].get("size")
-
-    if not download_url:
-        download_url = html_url
+    # A release can include checksums, source bundles and unrelated platforms.
+    # Never make a digest or the first arbitrary attachment the download button.
+    available = [a for a in (data.get("assets") or []) if a.get("browser_download_url")]
+    asset = next((a for a in available
+                  if (a.get("name") or "").lower().endswith("-win64-setup.exe")), None)
+    if asset is None:
+        asset = next((a for a in available
+                      if (a.get("name") or "").lower().endswith("-win64.zip")), {})
+    download_url = asset.get("browser_download_url") or html_url
+    asset_name = asset.get("name")
+    asset_size = asset.get("size")
 
     has_up = is_newer(latest_tag, current_version)
 

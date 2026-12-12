@@ -1,19 +1,19 @@
 # Landlab 地貌模拟工作台 / Landlab Geomorphology Workbench
 
-当前版本：**v2.2.0**（[更新日志](https://github.com/lifensame/LandlabGUI/releases)）
+当前版本：**v3.0.0**（[更新日志](https://github.com/lifensame/LandlabGUI/releases)）
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 ![Landlab](https://img.shields.io/badge/built%20on-landlab%202.x-blueviolet)
 ![Python](https://img.shields.io/badge/python-3.10%2B-informational)
 ![GUI](https://img.shields.io/badge/GUI-PySide6-green)
-![Version](https://img.shields.io/badge/version-v2.2.0-brightgreen)
+![Version](https://img.shields.io/badge/version-v3.0.0-brightgreen)
 
 **给谁用：** 地貌学、自然地理课上的学生，以及带实验课的大学老师。
 第一次打开进入课堂实验「河流怎么切开山地」：不写代码，走完抬升、汇流、下切、扩散，看地形和坡度-面积，并导出一份实验记录。老师用同一份预设和[课堂讲义](docs/课堂实验-河流下切.md)。
-87 个组件、参数扫描、AI 助手和插件仍在菜单里，作为进阶。目标说明见 [docs/课堂目标.md](docs/课堂目标.md)。
+组件库、参数扫描、AI 助手和插件仍在菜单里，作为进阶。目标说明见 [docs/课堂目标.md](docs/课堂目标.md)。
 
 为 [Landlab](https://landlab.csdms.io/) 2.x 打造的可视化桌面工作台（PySide6，中文/English 双语界面）。
-A visual desktop workbench for the [Landlab](https://landlab.csdms.io/) landscape evolution framework — no coding required: build workflows from 87 components, run real-time simulations, analyze and export GIS data.
+A visual desktop workbench for the [Landlab](https://landlab.csdms.io/) landscape evolution framework — no coding required: build workflows from the installed component library, run real-time simulations, analyze and export GIS data.
 
 > 社区开源项目，非 Landlab 官方出品 / Community project, not affiliated with the Landlab team.
 
@@ -31,7 +31,7 @@ A visual desktop workbench for the [Landlab](https://landlab.csdms.io/) landscap
 
 ## 核心特性
 
-- **全量 87 个 landlab 组件**：自省引擎自动读取每个组件的构造参数、docstring 文档和
+- **Landlab 组件库（随所安装的 Landlab 版本动态生成）**：自省引擎自动读取每个组件的构造参数、docstring 文档和
   字段依赖（单位/位置/必填），动态生成参数表单 —— 不需要为任何组件手写界面
 - **课堂实验**：帮助菜单「课堂实验」带学生走完「河流怎么切开山地」。预设
   `课堂实验-河流下切` 用小网格，默认不自动导出。讲义见
@@ -59,9 +59,9 @@ A visual desktop workbench for the [Landlab](https://landlab.csdms.io/) landscap
 
 ## 快速开始
 
-**直接用（推荐）**：到 [Releases](https://github.com/lifensame/LandlabGUI/releases)
-下载 `LandlabGUI-v*-win64.zip`，解压后双击 `LandlabGUI.exe` 即可（免安装；
-`plugins/`、`presets/`、`docs/` 都在 exe 旁边，可直接编辑）。
+**Windows 64 位**：在 [Releases](https://github.com/lifensame/LandlabGUI/releases) 找到对应版本的 `LandlabGUI-3.0.0-win64-setup.exe`。如页面只有源码，说明该版本的安装包尚未发布，请先从源码运行。升级前先关闭工作台并备份自行编辑过的预设与插件，建议选择新目录安装。
+
+用 PowerShell 运行 `Get-FileHash .\LandlabGUI-3.0.0-win64-setup.exe -Algorithm SHA256`，与同一发布页的 `SHA256SUMS.txt` 核对。双击安装后，从开始菜单打开 LandlabGUI。安装程序已包含 Python 3.12 及所需运行库。
 
 **从源码运行**：
 
@@ -90,7 +90,7 @@ landlab_gui/
 ├── main.py               # 入口
 ├── app/
 │   ├── core/             # 引擎层（零 Qt 依赖，可独立测试）
-│   │   ├── introspection.py   # 87 组件自省引擎 + schema 缓存
+│   │   ├── introspection.py   # 组件自省引擎 + schema 缓存
 │   │   ├── registry.py        # 内置组件+插件统一目录
 │   │   ├── engine.py          # 工作流执行引擎（时间循环/自动建字段/边界）
 │   │   ├── workspace.py       # 会话状态（网格/字段/历史/dt 注入）
@@ -103,7 +103,7 @@ landlab_gui/
 │   │   ├── plots.py           # 纯 matplotlib 绘图（画布/报告共用）
 │   │   ├── classroom.py       # 课堂实验进度（不依赖 Qt）
 │   │   ├── i18n.py            # 中英双语（界面文字 tr 表 + 语言状态）
-│   │   ├── zh_catalog.py      # 87 组件中文名/说明/参数释义目录
+│   │   ├── zh_catalog.py      # 组件中文名/说明/参数释义目录
 │   │   └── api.py             # @plugin 装饰器
 │   ├── gui/              # PySide6 界面层
 │   │   ├── main_window.py     # 主窗口（菜单/工具栏/四区布局）
@@ -137,31 +137,30 @@ python build_exe.py
 # 产物在 dist/LandlabGUI/，双击 LandlabGUI.exe
 ```
 
-已经打好的 Windows 安装包约 175 MB，在 [v2.2.0 Release](https://github.com/lifensame/LandlabGUI/releases/tag/v2.2.0) 下载 `LandlabGUI-2.2.0-win64-setup.exe`，双击安装，然后从开始菜单打开 LandlabGUI。安装包 SHA256 为 `af6bd6fcf3a6ac2fc0512477089e6a0ce093febba399cd97c439bce7e53f53e2`。
-
-在 Linux 上可以重新打出这个安装包（自带 Python 3.12 和依赖）：
+Windows 或 Linux 可用 NSIS 3 和 Pynsist 生成离线安装包。目标平台为 Windows x64，构建环境推荐 Python 3.12。首次构建需联网下载已锁定并校验 SHA-256 的 CPython 和依赖。请在干净的源码目录执行，避免将本地插件或实验材料一并打入安装包。
 
 ```bash
+# 先安装 NSIS 3，确保 makensis 在 PATH 中
+python -m pip install pynsist==2.8
+python packaging/build_windows_installer.py --check
 python packaging/build_windows_installer.py
-# 产物 dist/LandlabGUI-2.2.0-win64-setup.exe
+# 产物 dist/LandlabGUI-3.0.0-win64-setup.exe、dist/SHA256SUMS.txt
 ```
 
-安装后从开始菜单打开 LandlabGUI。预设、插件和讲义在安装目录里，可以改。
+如提示 wheel 缓存与锁文件不匹配，先把 `packaging/wheels/` 移到项目目录外再重新构建。Windows 自动化构建还会执行安装、启动和汇流计算检查。参见 [3.0 发布说明](docs/release-v3.0.0.md)。
 
 ## 测试
 
+安装运行时依赖后，在项目根目录执行：
+
 ```powershell
-# 全部回归测试（offscreen 模式，无需显示器）
-python tests/test_introspection.py
-python tests/test_updater.py
-QT_QPA_PLATFORM=offscreen python tests/test_verified_fixes.py
-QT_QPA_PLATFORM=offscreen python tests/test_architect_fixes.py
-QT_QPA_PLATFORM=offscreen python tests/test_engine_run_state_fixes.py
-QT_QPA_PLATFORM=offscreen python tests/test_dem_download_fixes.py
-QT_QPA_PLATFORM=offscreen python tests/test_export_netcdf_path.py
-QT_QPA_PLATFORM=offscreen python tests/test_i18n_completeness.py
-QT_QPA_PLATFORM=offscreen python tests/test_classroom_lab.py
+python -m pip install pytest
+$env:QT_QPA_PLATFORM = "offscreen"
+python -c "from app.core.introspection import scan_all_components; print(len(scan_all_components(force=True)))"
+python -m pytest -q
 ```
+
+普通回归套件只收集 `tests/test_*.py`；长时压力测试脚本需要手动运行。
 
 ## 教程对应关系
 

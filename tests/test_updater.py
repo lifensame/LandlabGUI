@@ -63,6 +63,31 @@ class TestUpdaterAPI(unittest.TestCase):
         self.assertEqual(res["asset_size"], 180000000)
 
     @patch("requests.get")
+    def test_choose_setup_not_checksum_or_portable(self, mock_get):
+        checksum = {"name": "SHA256SUMS.txt", "browser_download_url": "checksum"}
+        portable = {"name": "LandlabGUI-v3.0.0-win64.zip", "browser_download_url": "zip"}
+        setup = {"name": "LandlabGUI-3.0.0-win64-setup.exe",
+                 "browser_download_url": "installer", "size": 42}
+        mock_get.return_value.json.return_value = {
+            "tag_name": "v3.0.0", "assets": [checksum, portable, setup],
+        }
+        result = check_for_updates(current_version="2.2.1")
+        self.assertTrue(result["has_update"])
+        self.assertEqual(result["download_url"], "installer")
+        self.assertEqual(result["asset_size"], 42)
+
+    @patch("requests.get")
+    def test_checksum_only_falls_back_to_release_page(self, mock_get):
+        mock_get.return_value.json.return_value = {
+            "tag_name": "v3.0.0", "html_url": "release",
+            "assets": [{"name": "LandlabGUI-3.0.0-win64-setup.exe.sha256",
+                        "browser_download_url": "checksum"}],
+        }
+        result = check_for_updates(current_version="2.2.1")
+        self.assertEqual(result["download_url"], "release")
+        self.assertIsNone(result["asset_name"])
+
+    @patch("requests.get")
     def test_check_for_updates_already_latest(self, mock_get):
         mock_resp = MagicMock()
         mock_resp.status_code = 200

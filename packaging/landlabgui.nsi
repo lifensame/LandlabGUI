@@ -47,6 +47,7 @@ SetCompressor lzma
 !insertmacro MUI_PAGE_FINISH
 [% endblock ui_pages %]
 !insertmacro MUI_LANGUAGE "English"
+!insertmacro MUI_LANGUAGE "SimpChinese"
 [% endblock modernui %]
 
 Name "${PRODUCT_NAME} ${PRODUCT_VERSION}"
