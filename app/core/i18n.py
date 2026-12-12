@@ -308,6 +308,25 @@ _STR_EN = {
     "参数 {0} 不是数值，无法扫描": "'{0}' is not numeric; cannot sweep",
     "--- 扫描 {0}/{1}: {2} = {3} ---": "--- sweep {0}/{1}: {2} = {3} ---",
     # ---- 运行历史 ----
+    "按住 Ctrl 选两次运行，比较高程变化。": "Ctrl-click two runs to compare elevations.",
+    "原始网格已改变，无法安全恢复快照。": "The source grid changed. This snapshot cannot be safely restored.",
+    "A/B 高程变化分析": "A/B Elevation Change",
+    "交换 A / B": "Swap A / B",
+    "分类阈值 ±": "Threshold ±",
+    "导出逐点 CSV…": "Export nodes to CSV…",
+    "仅导出配对节点。行列从 0 开始，原点在左下；坐标沿用网格单位。":
+        "Paired nodes only. Zero-based rows/columns from bottom left. Coordinates are in grid units.",
+    "配对节点 {0} / {1}    ·    平均差 {2} m    ·    差值范围 {3} 至 {4} m":
+        "Paired nodes {0} / {1}    ·    Mean Δ {2} m    ·    Range {3} to {4} m",
+    "A、B 共用色标。B−A 蓝降红升，不代表成因。统计含边界，阈值仅影响分类。":
+        "Shared A/B scale. Blue: lower; red: higher, not causes. Boundaries included. Threshold affects classes only.",
+    "无法逐点比较：网格或来源不匹配，或无共同有效节点。":
+        "No paired comparison: different grids or sources, or no common valid nodes.",
+    "请选择同一来源、行列数、间距和原点一致的规则栅格。在线 DEM 仅比较同一次下载。":
+        "Use rasters with matching sources, dimensions, spacing and origins. Online DEMs must share a download.",
+    "上升 {0}    ·    下降 {1}    ·    阈值内 {2}":
+        "Higher {0}    ·    Lower {1}    ·    Within ± {2}",
+    "正在写入 CSV，关闭窗口可取消。": "Saving CSV. Close to cancel.",
     "A/B 对比": "A/B Compare",
     "回滚到此快照": "Rollback to Snapshot",
     "每次运行结束自动记录；选中两条可A/B对比，选中一条可回滚":
